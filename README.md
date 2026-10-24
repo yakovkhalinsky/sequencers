@@ -6,7 +6,9 @@ Web-based MIDI sequencer apps. Note input: Korg nanoKEY2 over USB-MIDI (Web MIDI
 
 - **loop-recorder** — live loop recorder: arm (`R`), play on the nanoKEY2 (or computer keys `A W S E D F T G Y H U J K`, `Z`/`X` for octave), notes quantize onto a looping bar; click a note or empty step and play a key to re-pitch it (`⌫` removes); scale snapping with root + mode, per-layer overdubs (mute/delete), and virtual-analog voice presets (soft keys, analog bass, acid, pluck, pad, lead).
 
-Live at https://yakovkhalinsky.github.io/sequencers/ (Web MIDI needs a Chromium browser and a MIDI device on the machine you're browsing from).
+Live at https://yakov.khalinsky.com/sequencers/
+
+Web MIDI needs a secure (https) page and Chrome or Edge, with your MIDI device plugged into the computer you're browsing on. Use the https address above: the `yakovkhalinsky.github.io` address redirects over plain http, which turns Web MIDI off.
 
 ## Dev
 

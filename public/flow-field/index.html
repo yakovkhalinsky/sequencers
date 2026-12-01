@@ -107,7 +107,7 @@
       <select id="midiselect" disabled><option value="">— no output —</option></select>
       <span id="midistatus" style="font-size:13px;color:var(--dim)"></span>
     </div>
-    <p class="note" style="margin:6px 0 0">MIDI: lead ch 1 · bass ch 2 · drums ch 10 (kick 36, clap 39, hats 42/46).
+    <p class="note" style="margin:6px 0 0">MIDI: lead ch 1 · bass ch 2 · drums split by part — kick ch 10, clap ch 11, hats ch 12 — plus the full kit together on ch 13 (notes: kick 36, clap 39, hats 42/46).
     Recording captures the live mix — press Record, let it flow, stop to save the file.</p>
   </div>
 
@@ -270,7 +270,15 @@ function midiNote(ch,note,vel,t,dur){
   setTimeout(()=>midiSend([0x90+ch,note,v]),delay);
   setTimeout(()=>midiSend([0x80+ch,note,0]),delay+dur*1000);
 }
-function midiAllOff(){ for(const ch of [0,1,9]) midiSend([0xB0+ch,123,0]); }
+function midiAllOff(){ for(const ch of [0,1,9,10,11,12]) midiSend([0xB0+ch,123,0]); }
+/* Drums: each part gets its OWN channel (kick 10, clap 11, hats 12) and
+   every hit is duplicated onto the combined kit channel (13), so a DAW
+   can take parts separately, the whole kit on one track, or both. */
+const DRUM_CH={ kick:9, clap:10, hat:11, kit:12 };
+function midiDrum(part, note, vel, t, dur){
+  midiNote(DRUM_CH[part], note, vel, t, dur);
+  midiNote(DRUM_CH.kit, note, vel, t, dur);
+}
 /* Mono lead over MIDI: setTimeout ordering alone can't guarantee
    off-before-on when two notes land at nearly the same time (e.g. after
    a transport resync clamps both to now), so the lead has a dedicated
@@ -353,7 +361,7 @@ function hat(t,open,vel){
   const f=AC.createBiquadFilter(); f.type='highpass'; f.frequency.value=7800;
   const g=AC.createGain(); env(g,t,0.13*vel,0.001,open?0.28:0.045);
   s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t+(open?0.34:0.08));
-  midiNote(9, open?46:42, vel, t, open?0.28:0.05);
+  midiDrum('hat', open?46:42, vel, t, open?0.28:0.05);
 }
 function clap(t,vel){
   for(let k=0;k<3;k++){
@@ -362,7 +370,7 @@ function clap(t,vel){
     const g=AC.createGain(); env(g,tt,0.20*vel,0.001,k===2?0.18:0.03);
     s.connect(f); f.connect(g); g.connect(master); s.start(tt); s.stop(tt+0.24);
   }
-  midiNote(9, 39, vel, t, 0.18);
+  midiDrum('clap', 39, vel, t, 0.18);
 }
 function kick(t,vel){
   const o=AC.createOscillator(); o.type='sine';
@@ -374,7 +382,7 @@ function kick(t,vel){
   const gc=AC.createGain(); env(gc,t,0.18*vel,0.001,0.015);
   s.connect(f); f.connect(gc); gc.connect(master); s.start(t); s.stop(t+0.03);
   duck(t);
-  midiNote(9, 36, vel, t, 0.24);
+  midiDrum('kick', 36, vel, t, 0.24);
 }
 
 /* ================= MUSIC MAPPING ================= */

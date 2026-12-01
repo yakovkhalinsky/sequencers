@@ -200,6 +200,7 @@ $('seedval').textContent=seed;
 
 const cv=$('paper'), ctx=cv.getContext('2d');
 let W=640, H=720, BAND=H/ROWS;
+let S=1; // sim scale vs the tuned 720px reference height (set by fitCanvas)
 /* Full-screen canvas: internal resolution follows the window (DPR capped
    for performance, total pixels capped too). The sim lives in W×H space,
    so bands, wrapping and the bass centroid all rescale with the window. */
@@ -208,7 +209,7 @@ function fitCanvas(){
   let w=Math.round(innerWidth*dpr), h=Math.round(innerHeight*dpr);
   const maxPx=3400000;
   if(w*h>maxPx){ const k=Math.sqrt(maxPx/(w*h)); w=Math.round(w*k); h=Math.round(h*k); }
-  W=w; H=h; BAND=H/ROWS; cv.width=W; cv.height=H;
+  W=w; H=h; BAND=H/ROWS; S=H/720; cv.width=W; cv.height=H;
   if(typeof particles!=='undefined' && particles){
     for(const p of particles){ if(p.x>=W)p.x%=W; if(p.y>=H)p.y%=H; p.trail=[]; }
   }
@@ -229,7 +230,10 @@ function fieldAngle(x,y){
   // made the whole canvas one swirl with dead zones. These weave at
   // 130-570px, so streams cross every part of the canvas. The style preset
   // scales frequency (f), time drift (t) and curl (tb) around that base.
-  const f=fieldStyle.f; x*=f; y*=f;
+  // Coordinates are divided by S so the weave keeps its tuned size at any
+  // window size — in raw pixels a 1440p screen stretched the wavelengths
+  // so far that band crossings (and the lead) nearly vanished.
+  const f=fieldStyle.f/S; x*=f; y*=f;
   const s1=Math.sin(x*0.021+phases[0]), s2=Math.cos(y*0.017+phases[1]);
   const s3=Math.sin((x+y)*0.011+phases[2]+fieldTime*0.11);
   const s4=Math.cos((x-y)*0.024+phases[3]-fieldTime*0.07);
@@ -259,15 +263,24 @@ seedParticles();
 let pending=[]; // ALL crossings since last step (drums/bursts)
 let pendingLead=[]; // soloist crossings only (the lead voice)
 function stepParticles(dt){
+  // Substep in ~1-frame chunks: the dynamics (damping, acceleration,
+  // hysteresis) were tuned per frame, so one big step on a slow frame
+  // both slows the river and thins the crossings — on big screens that
+  // starved the lead. Up to 6 substeps keeps sim time = real time.
+  const n=Math.max(1, Math.min(6, Math.round(dt)));
+  const h=dt/n;
+  for(let i=0;i<n;i++) stepOnce(h);
+}
+function stepOnce(dt){
   // dt in ~60fps frames
   if(!frozen) fieldTime+=dt*0.016*fieldStyle.t;
   const keep=[];
   for(const p of particles){
     const a=fieldAngle(p.x,p.y);
-    p.vx += Math.cos(a)*0.055*flowSpeed*dt;
-    p.vy += Math.sin(a)*0.055*flowSpeed*dt;
+    p.vx += Math.cos(a)*0.055*flowSpeed*dt*S;
+    p.vy += Math.sin(a)*0.055*flowSpeed*dt*S;
     p.vx*=0.965; p.vy*=0.965;
-    const sp=Math.hypot(p.vx,p.vy), max=2.6*flowSpeed+0.4;
+    const sp=Math.hypot(p.vx,p.vy), max=(2.6*flowSpeed+0.4)*S;
     if(sp>max){ p.vx*=max/sp; p.vy*=max/sp; }
     p.px=p.x; p.py=p.y;
     p.x+=p.vx*dt; p.y+=p.vy*dt;
@@ -283,7 +296,7 @@ function stepParticles(dt){
       // Hysteresis: only register once the particle is 9px inside the new
       // band — otherwise boundary jitter machine-guns crossings.
       const depth = row>p.row ? (p.y - row*BAND) : ((row+1)*BAND - p.y);
-      if(depth>9){
+      if(depth>9*S){
         pending.push({row, speed:sp});
         if(pending.length>28) pending.shift();
         if(p.solo){ pendingLead.push({row, speed:sp}); if(pendingLead.length>12) pendingLead.shift(); }
@@ -419,7 +432,7 @@ function lead(midi,t,vel){
   const o2=AC.createOscillator(); o2.type='sawtooth'; o2.frequency.value=f; o2.detune.value=9;
   const fl=AC.createBiquadFilter(); fl.type='lowpass'; fl.Q.value=6;
   fl.frequency.setValueAtTime(700+2600*vel,t); fl.frequency.exponentialRampToValueAtTime(300,t+0.24);
-  const g=AC.createGain(); env(g,t,0.20*vel,0.003,0.26);
+  const g=AC.createGain(); env(g,t,0.24*vel,0.003,0.3);
   o.connect(fl); o2.connect(fl); fl.connect(g); g.connect(leadBus); g.connect(delaySend);
   o.start(t); o2.start(t); o.stop(t+0.34); o2.stop(t+0.34);
   activeLead={o,o2,g};
@@ -596,7 +609,7 @@ let lastFrame=performance.now();
 function frame(now){
   requestAnimationFrame(frame);
   let dt=(now-lastFrame)/16.667; lastFrame=now;
-  if(dt>3) dt=3; if(dt<0) dt=0;
+  if(dt>6) dt=6; if(dt<0) dt=0;
   if(playing && dt>0) stepParticles(dt);
   // trails: translucent fade instead of a clear
   ctx.fillStyle='rgba(6,7,11,0.045)'; ctx.fillRect(0,0,W,H);
@@ -649,8 +662,8 @@ cv.addEventListener('pointermove',e=>{
   const pt=ptFromEvent(e), dx=pt.x-lastPt.x, dy=pt.y-lastPt.y;
   moved+=Math.abs(dx)+Math.abs(dy);
   for(const p of particles){
-    const d=Math.hypot(p.x-pt.x,p.y-pt.y);
-    if(d<100){ const w=(1-d/100)*0.14; p.vx+=dx*w*2.2; p.vy+=dy*w*2.2; }
+    const d=Math.hypot(p.x-pt.x,p.y-pt.y), R=100*S;
+    if(d<R){ const w=(1-d/R)*0.14; p.vx+=dx*w*2.2; p.vy+=dy*w*2.2; }
   }
   lastPt=pt;
 });
@@ -658,8 +671,8 @@ cv.addEventListener('pointerup',e=>{
   if(stirring && moved<6){ // a click: splash
     const pt=ptFromEvent(e);
     for(let i=0;i<12;i++){
-      const p=spawnParticle(rng,true); p.x=pt.x+(rng()-0.5)*30; p.y=pt.y+(rng()-0.5)*30;
-      p.vx=(rng()-0.5)*3; p.vy=(rng()-0.5)*3; p.row=Math.floor(p.y/BAND);
+      const p=spawnParticle(rng,true); p.x=pt.x+(rng()-0.5)*30*S; p.y=pt.y+(rng()-0.5)*30*S;
+      p.vx=(rng()-0.5)*3*S; p.vy=(rng()-0.5)*3*S; p.row=Math.floor(p.y/BAND);
       particles.push(p);
     }
     if(particles.length>420) particles.splice(0, particles.length-420);

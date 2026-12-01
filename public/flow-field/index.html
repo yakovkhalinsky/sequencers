@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flow Field — particles that play techno</title>
+<style>
+  :root{
+    --bg:#05060a; --panel:#0c0f16; --panel2:#10141f; --line:#1e2635;
+    --txt:#dbe7ff; --dim:#7d8aa5; --cyan:#22d3ee; --mag:#e879f9;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1200px 700px at 50% -10%, #0d1524 0%, var(--bg) 55%);
+    color:var(--txt);font-family:'Segoe UI',system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:600px;margin:0 auto;padding:22px 16px 40px}
+  header{text-align:center;margin-bottom:14px}
+  h1{font-size:32px;margin:0;font-weight:800;letter-spacing:.22em;
+    background:linear-gradient(90deg,var(--cyan),var(--mag));-webkit-background-clip:text;background-clip:text;color:transparent;
+    text-shadow:0 0 32px rgba(34,211,238,.15)}
+  .sub{color:var(--dim);font-size:14px;margin-top:5px;letter-spacing:.06em}
+  .stage{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+    padding:14px;box-shadow:0 0 44px rgba(34,211,238,.07), 0 4px 18px rgba(0,0,0,.5)}
+  canvas{display:block;width:100%;height:auto;border-radius:6px;cursor:crosshair;touch-action:none;background:#06070b}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;margin-top:12px}
+  button{font-family:inherit;font-size:15px;background:var(--panel2);color:var(--txt);
+    border:1px solid var(--line);border-radius:8px;padding:8px 16px;cursor:pointer}
+  button:hover{border-color:var(--cyan);color:#fff}
+  button.primary{background:linear-gradient(90deg,#0e7490,#a21caf);border:none;color:#fff;font-weight:700;min-width:118px;
+    box-shadow:0 0 18px rgba(34,211,238,.35)}
+  button.on{background:#164e63;border-color:var(--cyan);color:#fff;box-shadow:0 0 12px rgba(34,211,238,.35)}
+  button.small{padding:6px 12px;font-size:13px}
+  .panel{margin-top:14px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+  .panel h2{font-size:12px;letter-spacing:.24em;text-transform:uppercase;color:var(--dim);margin:0 0 10px;font-weight:600;text-align:center}
+  label{font-size:14px;color:var(--dim);display:flex;align-items:center;gap:8px}
+  input[type=range]{accent-color:var(--cyan);width:118px}
+  select{font-family:inherit;font-size:14px;background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:4px 6px}
+  .seg{display:inline-flex;gap:4px}
+  .seg button{padding:5px 11px;font-size:13px}
+  .seg button.on{background:#164e63;border-color:var(--cyan);color:#fff;box-shadow:0 0 10px rgba(34,211,238,.3)}
+  .mutes label{gap:5px;color:var(--txt)}
+  input[type=checkbox]{accent-color:var(--mag);width:16px;height:16px}
+  .seedline{text-align:center;font-size:14px;color:var(--dim);margin-top:10px;font-variant-numeric:tabular-nums}
+  .seedline b{color:var(--cyan);font-weight:600}
+  .note{text-align:center;color:var(--dim);font-size:13px;margin-top:14px;line-height:1.55}
+  .val{font-size:13px;color:var(--txt);min-width:34px;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>FLOW FIELD</h1>
+    <div class="sub">particles in a current — crossings sing, the riverbed is techno</div>
+  </header>
+
+  <div class="stage">
+    <canvas id="paper" width="640" height="720"></canvas>
+    <div class="row">
+      <button id="play" class="primary">▶ Play</button>
+      <button id="dice">🎲 Dice</button>
+      <button id="freeze">Freeze field</button>
+    </div>
+    <div class="row">
+      <button id="png" class="small">Save PNG</button>
+      <button id="share" class="small">Copy seed link</button>
+    </div>
+    <div class="seedline">seed <b id="seedval">—</b> · bar <span id="barval">0</span> · <span id="crossval">0 crossings</span></div>
+  </div>
+
+  <div class="panel">
+    <h2>Field</h2>
+    <div class="row" style="margin-top:0">
+      <label>Flow <input id="flow" type="range" min="30" max="250" value="100"><span class="val" id="flowval">1.0×</span></label>
+      <label>Particles <input id="count" type="range" min="40" max="320" value="200"><span class="val" id="countval">200</span></label>
+      <label>Turbulence <input id="turb" type="range" min="40" max="220" value="110"><span class="val" id="turbval">1.1</span></label>
+    </div>
+    <div class="row">
+      <label>Soloists <input id="solos" type="range" min="1" max="12" value="6"><span class="val" id="solosval">6</span></label>
+      <label>Style <span class="seg" id="styleseg"></span></label>
+    </div>
+    <div class="row">
+      <label>Scale <span class="seg" id="scaleseg"></span></label>
+      <label>Bass rhythm <span class="seg" id="bassseg"></span></label>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Sound</h2>
+    <div class="row" style="margin-top:0">
+      <label>Tempo <input id="tempo" type="range" min="70" max="140" value="122"><span class="val" id="tempoval">122</span></label>
+      <label>Root <span class="seg" id="rootseg"></span></label>
+    </div>
+    <div class="row mutes">
+      <label><input type="checkbox" id="mutelead"> Mute lead</label>
+      <label><input type="checkbox" id="mutebass"> Mute bass</label>
+      <label><input type="checkbox" id="mutedrums"> Mute drums</label>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Export &amp; MIDI</h2>
+    <div class="row" style="margin-top:0">
+      <button id="record">● Record</button>
+      <span id="reclink" style="font-size:14px"></span>
+    </div>
+    <div class="row">
+      <button id="midienable" class="small">Enable MIDI out</button>
+      <select id="midiselect" disabled><option value="">— no output —</option></select>
+      <span id="midistatus" style="font-size:13px;color:var(--dim)"></span>
+    </div>
+    <p class="note" style="margin:6px 0 0">MIDI: lead ch 1 · bass ch 2 · drums ch 10 (kick 36, clap 39, hats 42/46).
+    Recording captures the live mix — press Record, let it flow, stop to save the file.</p>
+  </div>
+
+  <p class="note">Particles stream through a seeded flow field. The canvas is divided into 18 pitch bands.
+  Six ringed <b>soloist</b> particles sing the lead — when one crosses into a new band, that pitch can fire: one note at a time, fastest crossing wins, and each new note chokes the last so the melody stays a single line.<br>
+  The low half of the stream drives the bass; bursts of crossings add hat and clap accents
+  over the four-on-the-floor backbone. Drag on the canvas to stir the current; click to splash new particles in.</p>
+</div>
+
+<script>
+'use strict';
+/* ================= SHARED MUSIC CORE ================= */
+const ROWS = 18;
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const SCALES={ minor:[0,2,3,5,7,8,10], dorian:[0,2,3,5,7,9,10], minpent:[0,3,5,7,10], harmonic:[0,2,3,5,7,8,11] };
+let SCALE=SCALES.minor;
+function rowToMidi(row, rootPc){
+  const fromTop=(ROWS-1-row);
+  return 45 + rootPc + SCALE[fromTop % SCALE.length] + Math.floor(fromTop/SCALE.length)*12;
+}
+
+/* ================= STATE ================= */
+const params=new URLSearchParams(location.search);
+let seed=parseInt(params.get('seed'),10);
+if(!Number.isFinite(seed)) seed=(Math.random()*89999+10000)|0;
+let rng=mulberry32(seed^0x9e3779b9);
+let playing=false, bar=0, frozen=false;
+let tempo=122, rootPc=0, bassMask=1;
+let flowSpeed=1.0, turb=1.1, targetCount=200;
+let lastBassMidi=45, totalCrossings=0;
+let stepCount=0; const rowCooldown=new Array(ROWS).fill(-9);
+
+const $=id=>document.getElementById(id);
+$('seedval').textContent=seed;
+
+const cv=$('paper'), ctx=cv.getContext('2d');
+const W=cv.width, H=cv.height, BAND=H/ROWS;
+
+/* ================= FLOW FIELD + PARTICLES ================= */
+let phases=[];
+function seedField(){
+  const r=mulberry32(seed);
+  phases=[]; for(let i=0;i<6;i++) phases.push(r()*Math.PI*2);
+}
+seedField();
+let fieldTime=0;
+function fieldAngle(x,y){
+  // Spatial frequencies matter: wavelengths of 480-1000px (the first cut)
+  // made the whole canvas one swirl with dead zones. These weave at
+  // 130-570px, so streams cross every part of the canvas. The style preset
+  // scales frequency (f), time drift (t) and curl (tb) around that base.
+  const f=fieldStyle.f; x*=f; y*=f;
+  const s1=Math.sin(x*0.021+phases[0]), s2=Math.cos(y*0.017+phases[1]);
+  const s3=Math.sin((x+y)*0.011+phases[2]+fieldTime*0.11);
+  const s4=Math.cos((x-y)*0.024+phases[3]-fieldTime*0.07);
+  const s5=Math.sin(x*0.049-y*0.033+phases[4]+fieldTime*0.05)*0.6;
+  const s6=Math.cos(y*0.043+x*0.019+phases[5])*0.6;
+  return (s1+s2+s3+s4+s5+s6)/4.2*Math.PI*turb*fieldStyle.tb;
+}
+let particles=[];
+function spawnParticle(r, anywhere){
+  return { x:r()*W, y:anywhere?r()*H:r()*H*0.3, vx:0, vy:0,
+           life: 400+r()*600, row:-1, hue:0 };
+}
+let soloistTarget=6;
+const FIELD_STYLES={
+  river:{f:1.0, t:1.0, tb:1.0},
+  eddies:{f:1.7, t:2.0, tb:1.15},
+  drift:{f:0.55, t:0.4, tb:0.8},
+  storm:{f:1.25, t:2.6, tb:1.5},
+};
+let fieldStyle=FIELD_STYLES.river;
+function seedParticles(){
+  const r=mulberry32(seed^0x51ab);
+  particles=[]; for(let i=0;i<targetCount;i++){ const p=spawnParticle(r,true); p.row=Math.floor(p.y/BAND); p.solo=i<soloistTarget; particles.push(p); }
+}
+seedParticles();
+let pending=[]; // ALL crossings since last step (drums/bursts)
+let pendingLead=[]; // soloist crossings only (the lead voice)
+function stepParticles(dt){
+  // dt in ~60fps frames
+  if(!frozen) fieldTime+=dt*0.016*fieldStyle.t;
+  const keep=[];
+  for(const p of particles){
+    const a=fieldAngle(p.x,p.y);
+    p.vx += Math.cos(a)*0.055*flowSpeed*dt;
+    p.vy += Math.sin(a)*0.055*flowSpeed*dt;
+    p.vx*=0.965; p.vy*=0.965;
+    const sp=Math.hypot(p.vx,p.vy), max=2.6*flowSpeed+0.4;
+    if(sp>max){ p.vx*=max/sp; p.vy*=max/sp; }
+    p.px=p.x; p.py=p.y;
+    p.x+=p.vx*dt; p.y+=p.vy*dt;
+    let wrapped=false;
+    if(p.x<0){p.x+=W;wrapped=true} if(p.x>=W){p.x-=W;wrapped=true}
+    if(p.y<0){p.y+=H;wrapped=true} if(p.y>=H){p.y-=H;wrapped=true}
+    if(wrapped) p.trail=[];
+    if(!p.trail) p.trail=[];
+    p.trail.push({x:p.x,y:p.y});
+    if(p.trail.length>16) p.trail.shift();
+    const row=Math.max(0,Math.min(ROWS-1,Math.floor(p.y/BAND)));
+    if(p.row>=0 && row!==p.row){
+      // Hysteresis: only register once the particle is 9px inside the new
+      // band — otherwise boundary jitter machine-guns crossings.
+      const depth = row>p.row ? (p.y - row*BAND) : ((row+1)*BAND - p.y);
+      if(depth>9){
+        pending.push({row, speed:sp});
+        if(pending.length>28) pending.shift();
+        if(p.solo){ pendingLead.push({row, speed:sp}); if(pendingLead.length>12) pendingLead.shift(); }
+        totalCrossings++;
+        p.row=row;
+      }
+    } else p.row=row;
+    p.life-=dt;
+    if(p.life>0) keep.push(p);
+  }
+  particles=keep;
+  const r=rng;
+  while(particles.length<targetCount) { const p=spawnParticle(r,true); p.row=Math.floor(p.y/BAND); p.solo=false; particles.push(p); }
+  // keep exactly soloistTarget soloists: promote survivors when one dies,
+  // demote when the user turns the count down
+  let solos=particles.reduce((n,p)=>n+(p.solo?1:0),0);
+  while(solos<soloistTarget && particles.length>solos){
+    const p=particles[Math.floor(r()*particles.length)];
+    if(!p.solo){ p.solo=true; solos++; }
+  }
+  while(solos>soloistTarget){
+    const p=particles[Math.floor(r()*particles.length)];
+    if(p.solo){ p.solo=false; solos--; }
+  }
+}
+
+/* ================= AUDIO (same voices as Neon Garden) ================= */
+let AC=null, master, leadBus, bassBus, delaySend, delayNode, recDest=null;
+function stepDur(){ return 60/tempo/4; }
+function audio(){
+  if(AC) return AC;
+  AC=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=AC.createDynamicsCompressor(); comp.threshold.value=-14; comp.ratio.value=6;
+  master=AC.createGain(); master.gain.value=0.9;
+  master.connect(comp); comp.connect(AC.destination);
+  recDest=AC.createMediaStreamDestination(); comp.connect(recDest);
+  leadBus=AC.createGain(); leadBus.connect(master);
+  bassBus=AC.createGain(); bassBus.connect(master);
+  delayNode=AC.createDelay(1); delayNode.delayTime.value=stepDur()*3;
+  const fb=AC.createGain(); fb.gain.value=0.34;
+  const wet=AC.createGain(); wet.gain.value=0.22;
+  delaySend=AC.createGain(); delaySend.gain.value=1;
+  delaySend.connect(delayNode); delayNode.connect(fb); fb.connect(delayNode);
+  delayNode.connect(wet); wet.connect(master);
+  return AC;
+}
+function env(g,t,peak,a,d){g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(peak,t+a);g.gain.exponentialRampToValueAtTime(0.0008,t+a+d)}
+/* ================= MIDI OUT ================= */
+let midiOut=null;
+function midiSend(bytes){ if(midiOut){ try{ midiOut.send(bytes); }catch(e){} } }
+function midiNote(ch,note,vel,t,dur){
+  if(!midiOut || !AC) return;
+  const delay=Math.max(0,(t-AC.currentTime)*1000);
+  const v=Math.max(1,Math.min(127,Math.round(vel*127)));
+  setTimeout(()=>midiSend([0x90+ch,note,v]),delay);
+  setTimeout(()=>midiSend([0x80+ch,note,0]),delay+dur*1000);
+}
+function midiAllOff(){ for(const ch of [0,1,9]) midiSend([0xB0+ch,123,0]); }
+/* Mono lead over MIDI: setTimeout ordering alone can't guarantee
+   off-before-on when two notes land at nearly the same time (e.g. after
+   a transport resync clamps both to now), so the lead has a dedicated
+   scheduler: a new note cancels the previous note's pending timers and
+   sends its off + the new on inside one callback, atomically. */
+let leadSched=null;
+function midiLead(note, vel, t, dur){
+  if(!midiOut || !AC) return;
+  const delay=Math.max(0,(t-AC.currentTime)*1000);
+  const v=Math.max(1,Math.min(127,Math.round(vel*127)));
+  const prev=leadSched;
+  // Choke only when the notes overlap in PERFORMANCE time (audio clock):
+  // notes are called ahead of when they sound, so call order alone says
+  // nothing — cancelling the previous on-timer here would eat notes.
+  const choked = !!(prev && t < prev.tAbs + prev.dur - 0.005);
+  if(choked && prev.offTimer) clearTimeout(prev.offTimer);
+  const rec={note, tAbs:t, dur, offTimer:null};
+  setTimeout(()=>{
+    if(choked && prev.note!==note) midiSend([0x80,prev.note,0]);
+    midiSend([0x90,note,v]);
+    rec.offTimer=setTimeout(()=>{ midiSend([0x80,note,0]); if(leadSched===rec) leadSched=null; }, dur*1000);
+  }, delay);
+  leadSched=rec;
+}
+function midiLeadStop(){
+  if(leadSched && leadSched.offTimer) clearTimeout(leadSched.offTimer);
+  leadSched=null;
+}
+function duck(t){
+  const parts=[[leadBus,0.38,0.19],[bassBus,0.55,0.12]];
+  for(const [bus,floor,rel] of parts){
+    const g=bus.gain; g.cancelScheduledValues(t);
+    g.setValueAtTime(Math.max(g.value,floor),t); g.linearRampToValueAtTime(floor,t+0.004);
+    g.exponentialRampToValueAtTime(1.0,t+rel);
+  }
+}
+let activeLead=null;
+function lead(midi,t,vel){
+  // MONO lead: choke the previous voice with a fast fade before the new
+  // note starts. Poly saw stacks (up to 3/step, 0.26s tails over 0.12s
+  // steps) smeared the melody into overlapping clusters.
+  if(activeLead){
+    const p=activeLead; activeLead=null;
+    try{
+      p.g.gain.cancelScheduledValues(t);
+      p.g.gain.setTargetAtTime(0, t, 0.03);
+      p.o.stop(t+0.15); p.o2.stop(t+0.15);
+    }catch(e){}
+  }
+  const f=440*Math.pow(2,(midi-69)/12);
+  const o=AC.createOscillator(); o.type='sawtooth'; o.frequency.value=f;
+  const o2=AC.createOscillator(); o2.type='sawtooth'; o2.frequency.value=f; o2.detune.value=9;
+  const fl=AC.createBiquadFilter(); fl.type='lowpass'; fl.Q.value=6;
+  fl.frequency.setValueAtTime(700+2600*vel,t); fl.frequency.exponentialRampToValueAtTime(300,t+0.24);
+  const g=AC.createGain(); env(g,t,0.20*vel,0.003,0.26);
+  o.connect(fl); o2.connect(fl); fl.connect(g); g.connect(leadBus); g.connect(delaySend);
+  o.start(t); o2.start(t); o.stop(t+0.34); o2.stop(t+0.34);
+  activeLead={o,o2,g};
+  midiLead(midi, vel, t, 0.26);
+}
+function bass16(midi,t,vel){
+  const f=440*Math.pow(2,(midi-69)/12);
+  const o=AC.createOscillator(); o.type='sawtooth'; o.frequency.value=f;
+  const sub=AC.createOscillator(); sub.type='square'; sub.frequency.value=f/2;
+  const fl=AC.createBiquadFilter(); fl.type='lowpass'; fl.Q.value=8;
+  fl.frequency.setValueAtTime(1000*vel+250,t); fl.frequency.exponentialRampToValueAtTime(240,t+0.16);
+  const g=AC.createGain(); env(g,t,0.36*vel,0.002,0.23);
+  const gs=AC.createGain(); gs.gain.value=0.35;
+  o.connect(fl); sub.connect(gs); gs.connect(fl); fl.connect(g); g.connect(bassBus);
+  o.start(t); sub.start(t); o.stop(t+0.27); sub.stop(t+0.27);
+  midiNote(1, midi, vel, t, 0.23);
+}
+let noiseBuf=null;
+function noiseSrc(){
+  if(!noiseBuf){noiseBuf=AC.createBuffer(1,AC.sampleRate*0.5,AC.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
+  const s=AC.createBufferSource(); s.buffer=noiseBuf; s.loop=true; return s;
+}
+function hat(t,open,vel){
+  const s=noiseSrc();
+  const f=AC.createBiquadFilter(); f.type='highpass'; f.frequency.value=7800;
+  const g=AC.createGain(); env(g,t,0.13*vel,0.001,open?0.28:0.045);
+  s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t+(open?0.34:0.08));
+  midiNote(9, open?46:42, vel, t, open?0.28:0.05);
+}
+function clap(t,vel){
+  for(let k=0;k<3;k++){
+    const s=noiseSrc(), tt=t+k*0.012;
+    const f=AC.createBiquadFilter(); f.type='bandpass'; f.frequency.value=1500; f.Q.value=1.6;
+    const g=AC.createGain(); env(g,tt,0.20*vel,0.001,k===2?0.18:0.03);
+    s.connect(f); f.connect(g); g.connect(master); s.start(tt); s.stop(tt+0.24);
+  }
+  midiNote(9, 39, vel, t, 0.18);
+}
+function kick(t,vel){
+  const o=AC.createOscillator(); o.type='sine';
+  o.frequency.setValueAtTime(150,t); o.frequency.exponentialRampToValueAtTime(42,t+0.11);
+  const g=AC.createGain(); env(g,t,0.95*vel,0.002,0.24);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t+0.3);
+  const s=noiseSrc();
+  const f=AC.createBiquadFilter(); f.type='lowpass'; f.frequency.value=3500;
+  const gc=AC.createGain(); env(gc,t,0.18*vel,0.001,0.015);
+  s.connect(f); f.connect(gc); gc.connect(master); s.start(t); s.stop(t+0.03);
+  duck(t);
+  midiNote(9, 36, vel, t, 0.24);
+}
+
+/* ================= MUSIC MAPPING ================= */
+function playStep(s,t){
+  const evts=pending; pending=[];
+  const leadEvts=pendingLead; pendingLead=[];
+  const drumsOn=!$('mutedrums').checked;
+  if(drumsOn){
+    if(s%4===0) kick(t,1);
+    if(s%4===2) hat(t,true,0.9);
+    else if(evts.length>=2 && s%2===1) hat(t,false,0.55);
+    if(s===4||s===12) clap(t, evts.length>=6?1:0.7);
+    if(evts.length>=9 && s%2===0 && s%4!==0) hat(t,true,0.6); // burst accent
+  }
+  // BASS: centroid of the low half of the stream, snapped to root/fifth
+  if(!$('mutebass').checked && s%bassMask===0){
+    let sum=0,n=0;
+    for(const p of particles){ if(p.y>H*0.45){ sum+=p.y; n++; } }
+    if(n>4){
+      const row=Math.max(0,Math.min(ROWS-1,Math.floor((sum/n)/BAND)));
+      let m=rowToMidi(row,rootPc);
+      while(m>45)m-=12; while(m<33)m+=12;
+      const pc=((m-45-rootPc)%12+12)%12; if(pc!==0&&pc!==7){ m+=(pc<4?-pc:7-pc); }
+      lastBassMidi=m;
+      bass16(m,t,(s%4===0)?1:0.8);
+    } else {
+      bass16(lastBassMidi,t,s%2===0?0.45:0.32);
+    }
+  }
+  // LEAD: band crossings, fastest first, up to 3 as a quick arp.
+  // Only fast crossings sing, and a band can't refire for 3 steps — without
+  // both, ~20 crossings a step saturate the lead into a constant wall.
+  stepCount++;
+  if(!$('mutelead').checked && leadEvts.length){
+    const byRow=new Map();
+    for(const e of leadEvts){
+      if(e.speed<1.0) continue;
+      if(stepCount-(rowCooldown[e.row]||-9) < 3) continue;
+      const cur=byRow.get(e.row); if(!cur||e.speed>cur.speed) byRow.set(e.row,e);
+    }
+    // One note per step: the fastest soloist crossing wins. (Was up to 3
+    // as an arp — with the saw tails that read as the melody interrupting
+    // itself.)
+    const uniq=[...byRow.values()].sort((a,b)=>b.speed-a.speed).slice(0,1);
+    uniq.forEach((e)=>{
+      rowCooldown[e.row]=stepCount;
+      const vel=Math.max(0.35,Math.min(1, e.speed/2.6));
+      lead(rowToMidi(e.row,rootPc), t, vel);
+    });
+  }
+  $('crossval').textContent=totalCrossings+' crossings';
+}
+
+/* ================= TRANSPORT (absolute-time, throttle-proof) ================= */
+let timer=null, tStart=0, tStep0=0, nextToSchedule=0;
+function absStepAt(ct){ return tStep0 + Math.floor((ct-tStart)/stepDur()); }
+function timeOf(abs){ return tStart + (abs-tStep0)*stepDur(); }
+function tick(){
+  if(!playing) return;
+  if(AC.state!=='running') AC.resume();
+  // 0.32s lookahead: UI work (native dropdowns, scrolling, repainting the
+  // big canvas) can stall the main thread for 100ms+; at 0.15s those
+  // stalls ate the schedule and the audio audibly gapped.
+  const ahead=0.32, now=AC.currentTime;
+  const horizon=absStepAt(now+ahead);
+  if(nextToSchedule < absStepAt(now)-1){ nextToSchedule=absStepAt(now); }
+  while(nextToSchedule<=horizon){
+    const abs=nextToSchedule, s=abs%16;
+    if(s===0 && abs>tStep0){ bar=abs/16; $('barval').textContent=bar; }
+    playStep(s, Math.max(timeOf(abs), now+0.01));
+    nextToSchedule++;
+  }
+}
+function setPlaying(on){
+  playing=on;
+  $('play').textContent=on?'❚❚ Pause':'▶ Play';
+  if(on){
+    audio(); AC.resume();
+    bar=0; $('barval').textContent=0;
+    tStart=AC.currentTime+0.08; tStep0=0; nextToSchedule=0;
+    timer=setInterval(tick,25);
+  } else { clearInterval(timer); midiLeadStop(); midiAllOff(); }
+}
+document.addEventListener('visibilitychange',()=>{ if(playing && !document.hidden && AC && AC.state==='suspended') AC.resume(); });
+
+/* ================= RENDER + SIM LOOP ================= */
+let lastFrame=performance.now();
+function frame(now){
+  requestAnimationFrame(frame);
+  let dt=(now-lastFrame)/16.667; lastFrame=now;
+  if(dt>3) dt=3; if(dt<0) dt=0;
+  if(playing && dt>0) stepParticles(dt);
+  // trails: translucent fade instead of a clear
+  ctx.fillStyle='rgba(6,7,11,0.045)'; ctx.fillRect(0,0,W,H);
+  // pitch band guides, very faint
+  ctx.strokeStyle='rgba(120,200,255,0.045)'; ctx.lineWidth=1; ctx.beginPath();
+  for(let y=1;y<ROWS;y++){ ctx.moveTo(0,y*BAND); ctx.lineTo(W,y*BAND); }
+  ctx.stroke();
+  ctx.lineCap='round';
+  for(const p of particles){
+    if(!p.trail || p.trail.length<2) continue;
+    const hue=190+(p.row/(ROWS-1))*130;
+    const sp=Math.min(1, Math.hypot(p.vx,p.vy)/2.6);
+    // ONE stroked path per particle. The first cut stroked every segment
+    // separately (~3,200 strokes/frame) and starved the main thread —
+    // the audio scheduler included. The fade-rect persistence supplies
+    // the tail gradient the per-segment alphas were faking.
+    ctx.strokeStyle=`hsla(${hue},100%,${58+sp*18}%,${0.38+sp*0.55})`;
+    ctx.lineWidth=1.2+sp*1.9;
+    ctx.beginPath();
+    let started=false;
+    for(let i=0;i<p.trail.length;i++){
+      const a=p.trail[i];
+      if(i>0){ const b0=p.trail[i-1]; if(Math.abs(a.x-b0.x)>W/2 || Math.abs(a.y-b0.y)>H/2){ started=false; } }
+      if(!started){ ctx.moveTo(a.x,a.y); started=true; } else ctx.lineTo(a.x,a.y);
+    }
+    ctx.stroke();
+    // a head dot for every particle, so slow drifters stay visible
+    ctx.fillStyle=`hsla(${hue},100%,70%,${0.30+sp*0.45})`;
+    ctx.beginPath(); ctx.arc(p.x,p.y,1.4,0,7); ctx.fill();
+    if(p.solo){ // soloists are drawn bright with a ring — these are the lead voice
+      ctx.strokeStyle='rgba(255,255,255,0.85)'; ctx.lineWidth=1.4;
+      ctx.beginPath(); ctx.arc(p.x,p.y,5.5,0,7); ctx.stroke();
+      ctx.fillStyle='rgba(255,255,255,0.95)';
+      ctx.beginPath(); ctx.arc(p.x,p.y,2.2,0,7); ctx.fill();
+    }
+  }
+}
+ctx.fillStyle='#06070b'; ctx.fillRect(0,0,W,H);
+requestAnimationFrame(frame);
+
+/* ================= INTERACTION ================= */
+let stirring=false, lastPt=null, moved=0;
+function ptFromEvent(e){
+  const r=cv.getBoundingClientRect();
+  return { x:(e.clientX-r.left)/r.width*W, y:(e.clientY-r.top)/r.height*H };
+}
+cv.addEventListener('pointerdown',e=>{ stirring=true; moved=0; lastPt=ptFromEvent(e); cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove',e=>{
+  if(!stirring) return;
+  const pt=ptFromEvent(e), dx=pt.x-lastPt.x, dy=pt.y-lastPt.y;
+  moved+=Math.abs(dx)+Math.abs(dy);
+  for(const p of particles){
+    const d=Math.hypot(p.x-pt.x,p.y-pt.y);
+    if(d<100){ const w=(1-d/100)*0.14; p.vx+=dx*w*2.2; p.vy+=dy*w*2.2; }
+  }
+  lastPt=pt;
+});
+cv.addEventListener('pointerup',e=>{
+  if(stirring && moved<6){ // a click: splash
+    const pt=ptFromEvent(e);
+    for(let i=0;i<12;i++){
+      const p=spawnParticle(rng,true); p.x=pt.x+(rng()-0.5)*30; p.y=pt.y+(rng()-0.5)*30;
+      p.vx=(rng()-0.5)*3; p.vy=(rng()-0.5)*3; p.row=Math.floor(p.y/BAND);
+      particles.push(p);
+    }
+    if(particles.length>420) particles.splice(0, particles.length-420);
+  }
+  stirring=false;
+});
+
+$('play').onclick=()=>setPlaying(!playing);
+$('dice').onclick=()=>{
+  seed=(Math.random()*89999+10000)|0; rng=mulberry32(seed^0x9e3779b9);
+  seedField(); seedParticles(); pending=[]; pendingLead=[]; totalCrossings=0;
+  $('crossval').textContent='0 crossings';
+  bar=0; $('barval').textContent=0;
+  $('seedval').textContent=seed; history.replaceState(null,'','?seed='+seed);
+  ctx.fillStyle='#06070b'; ctx.fillRect(0,0,W,H);
+};
+$('freeze').onclick=e=>{frozen=!frozen; e.target.classList.toggle('on',frozen); e.target.textContent=frozen?'Field frozen':'Freeze field'};
+$('tempo').oninput=e=>{
+  if(playing){
+    const cur=absStepAt(AC.currentTime);
+    tempo=+e.target.value;
+    tStart=AC.currentTime+0.05; tStep0=cur; nextToSchedule=cur;
+  } else tempo=+e.target.value;
+  $('tempoval').textContent=tempo;
+  if(delayNode) delayNode.delayTime.setTargetAtTime(stepDur()*3, AC.currentTime, 0.05);
+};
+/* Segmented pickers instead of native <select>s for every control that
+   might be touched mid-play: opening a native dropdown blocks the page's
+   JS while it's open (Chrome/Windows), which starves the audio scheduler
+   no matter how much lookahead it has. Buttons never block. */
+function makeSeg(id, items, initial, fn){
+  const host=$(id);
+  for(const [val,label] of items){
+    const b=document.createElement('button');
+    b.textContent=label; b.dataset.val=val;
+    if(val===initial) b.classList.add('on');
+    b.onclick=()=>{
+      for(const x of host.children) x.classList.remove('on');
+      b.classList.add('on'); fn(val);
+    };
+    host.appendChild(b);
+  }
+}
+makeSeg('styleseg', [['river','River'],['eddies','Eddies'],['drift','Drift'],['storm','Storm']], 'river',
+  v=>{ fieldStyle=FIELD_STYLES[v]||FIELD_STYLES.river; });
+makeSeg('scaleseg', [['minor','Minor'],['dorian','Dorian'],['minpent','Pentatonic'],['harmonic','Harmonic']], 'minor',
+  v=>{ SCALE=SCALES[v]; });
+makeSeg('bassseg', [['1','16ths'],['2','8ths'],['4','Beats']], '1', v=>{ bassMask=+v; });
+makeSeg('rootseg', [['0','A'],['3','C'],['5','D'],['10','G']], '0', v=>{ rootPc=+v; });
+$('flow').oninput=e=>{ flowSpeed=+e.target.value/100; $('flowval').textContent=flowSpeed.toFixed(1)+'×'; };
+$('count').oninput=e=>{ targetCount=+e.target.value; $('countval').textContent=targetCount; };
+$('turb').oninput=e=>{ turb=+e.target.value/100; $('turbval').textContent=turb.toFixed(1); };
+$('solos').oninput=e=>{ soloistTarget=+e.target.value; $('solosval').textContent=soloistTarget; };
+$('png').onclick=()=>{const a=document.createElement('a'); a.download='flow-field-seed-'+seed+'.png'; a.href=cv.toDataURL('image/png'); a.click()};
+$('share').onclick=e=>{
+  const url=location.origin+location.pathname+'?seed='+seed;
+  (navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>{e.target.textContent='Copied ✓'; setTimeout(()=>e.target.textContent='Copy seed link',1500)}).catch(()=>{prompt('Copy this link:',url)});
+};
+
+/* ================= RECORDING ================= */
+let recorder=null, recChunks=[], recTimer=null, recSecs=0;
+$('record').onclick=()=>{
+  if(recorder && recorder.state==='recording'){ recorder.stop(); return; }
+  audio(); AC.resume();
+  if(!playing) setPlaying(true);
+  recChunks=[];
+  recorder=new MediaRecorder(recDest.stream);
+  recorder.ondataavailable=e=>{ if(e.data.size) recChunks.push(e.data); };
+  recorder.onstop=()=>{
+    clearInterval(recTimer);
+    $('record').textContent='● Record'; $('record').classList.remove('on');
+    const blob=new Blob(recChunks,{type:recorder.mimeType||'audio/webm'});
+    const url=URL.createObjectURL(blob);
+    $('reclink').innerHTML='';
+    const a=document.createElement('a');
+    a.href=url; a.download='flow-field-seed-'+seed+'.webm';
+    a.textContent='⬇ Save recording ('+Math.round(blob.size/1024)+' KB)';
+    a.style.color='var(--cyan)';
+    $('reclink').appendChild(a);
+    window.__lastRec={size:blob.size, type:blob.type};
+  };
+  recorder.start(250);
+  recSecs=0;
+  $('record').classList.add('on');
+  $('record').textContent='■ Stop · 0s';
+  recTimer=setInterval(()=>{ recSecs++; $('record').textContent='■ Stop · '+recSecs+'s'; },1000);
+};
+
+/* ================= MIDI SETUP ================= */
+$('midienable').onclick=async()=>{
+  if(!navigator.requestMIDIAccess){ $('midistatus').textContent='Web MIDI not supported in this browser'; return; }
+  try{
+    const access=await navigator.requestMIDIAccess();
+    const fill=()=>{
+      const sel=$('midiselect'); sel.innerHTML='';
+      const outs=[...access.outputs.values()];
+      if(!outs.length){ sel.innerHTML='<option value="">— no outputs found —</option>'; sel.disabled=true; midiOut=null; $('midistatus').textContent='no MIDI outputs connected'; return; }
+      for(const o of outs){ const op=document.createElement('option'); op.value=o.id; op.textContent=o.name||o.id; sel.appendChild(op); }
+      sel.disabled=false;
+      midiOut=outs[0]; sel.value=outs[0].id;
+      $('midistatus').textContent='sending to '+(outs[0].name||outs[0].id);
+    };
+    fill();
+    access.onstatechange=fill;
+    $('midiselect').onchange=e=>{
+      midiOut=[...access.outputs.values()].find(o=>o.id===e.target.value)||null;
+      $('midistatus').textContent=midiOut?('sending to '+(midiOut.name||midiOut.id)):'';
+      midiAllOff();
+    };
+    $('midienable').textContent='MIDI enabled ✓';
+  }catch(err){
+    $('midistatus').textContent='MIDI access denied';
+  }
+};
+</script>
+</body>
+</html>

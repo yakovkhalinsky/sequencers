@@ -84,6 +84,21 @@
   </div>
 
   <div class="panel">
+    <h2>Melody</h2>
+    <div class="row" style="margin-top:0">
+      <label>Mode <span class="seg" id="melodyseg"></span></label>
+    </div>
+    <div class="row">
+      <label>Range <span class="seg" id="rangeseg"></span></label>
+      <label>Rhythm <span class="seg" id="leadseg"></span></label>
+    </div>
+    <div class="row">
+      <label>Density <input id="leaddensity" type="range" min="10" max="100" value="100"><span class="val" id="leaddensityval">100%</span></label>
+      <label>Octave jumps <input id="octave" type="range" min="0" max="40" value="0"><span class="val" id="octaveval">0%</span></label>
+    </div>
+  </div>
+
+  <div class="panel">
     <h2>Sound</h2>
     <div class="row" style="margin-top:0">
       <label>Tempo <input id="tempo" type="range" min="70" max="140" value="122"><span class="val" id="tempoval">122</span></label>
@@ -112,7 +127,7 @@
   </div>
 
   <p class="note">Particles stream through a seeded flow field. The canvas is divided into 18 pitch bands.
-  Six ringed <b>soloist</b> particles sing the lead — when one crosses into a new band, that pitch can fire: one note at a time, fastest crossing wins, and each new note chokes the last so the melody stays a single line.<br>
+  Six ringed <b>soloist</b> particles sing the lead — when one crosses into a new band, that pitch can fire: one note at a time, each new note chokes the last so the melody stays a single line. The <b>Melody</b> panel decides which crossing sings, where, and how often.<br>
   The low half of the stream drives the bass; bursts of crossings add hat and clap accents
   over the four-on-the-floor backbone. Drag on the canvas to stir the current; click to splash new particles in.</p>
 </div>
@@ -139,6 +154,7 @@ let tempo=122, rootPc=0, bassMask=1;
 let flowSpeed=1.0, turb=1.1, targetCount=200;
 let lastBassMidi=45, totalCrossings=0;
 let stepCount=0; const rowCooldown=new Array(ROWS).fill(-9);
+let melodyMode='free', leadRange=[0,ROWS-1], leadMask=1, leadDensity=1, octChance=0, lastLeadRow=null;
 
 const $=id=>document.getElementById(id);
 $('seedval').textContent=seed;
@@ -416,22 +432,37 @@ function playStep(s,t){
   // Only fast crossings sing, and a band can't refire for 3 steps — without
   // both, ~20 crossings a step saturate the lead into a constant wall.
   stepCount++;
-  if(!$('mutelead').checked && leadEvts.length){
+  if(!$('mutelead').checked && leadEvts.length && s%leadMask===0){
     const byRow=new Map();
     for(const e of leadEvts){
       if(e.speed<1.0) continue;
+      if(e.row<leadRange[0] || e.row>leadRange[1]) continue; // range fence
       if(stepCount-(rowCooldown[e.row]||-9) < 3) continue;
       const cur=byRow.get(e.row); if(!cur||e.speed>cur.speed) byRow.set(e.row,e);
     }
-    // One note per step: the fastest soloist crossing wins. (Was up to 3
-    // as an arp — with the saw tails that read as the melody interrupting
-    // itself.)
-    const uniq=[...byRow.values()].sort((a,b)=>b.speed-a.speed).slice(0,1);
-    uniq.forEach((e)=>{
-      rowCooldown[e.row]=stepCount;
-      const vel=Math.max(0.35,Math.min(1, e.speed/2.6));
-      lead(rowToMidi(e.row,rootPc), t, vel);
-    });
+    // One note per step, picked by the Melody mode. (Was up to 3 as an
+    // arp — with the saw tails that read as the melody interrupting
+    // itself. Mode decides WHICH crossing sings: fastest, highest,
+    // lowest, nearest the last note, or farthest from it.)
+    const cands=[...byRow.values()];
+    if(cands.length && Math.random()<leadDensity){
+      let pick=cands[0];
+      if(melodyMode==='free'){ pick=cands.reduce((a,b)=>b.speed>a.speed?b:a); }
+      else if(melodyMode==='high'){ pick=cands.reduce((a,b)=>b.row<a.row?b:a); }
+      else if(melodyMode==='low'){ pick=cands.reduce((a,b)=>b.row>a.row?b:a); }
+      else if(lastLeadRow===null){ pick=cands.reduce((a,b)=>b.speed>a.speed?b:a); }
+      else if(melodyMode==='smooth'){ pick=cands.reduce((a,b)=>Math.abs(b.row-lastLeadRow)<Math.abs(a.row-lastLeadRow)?b:a); }
+      else if(melodyMode==='leaps'){ pick=cands.reduce((a,b)=>Math.abs(b.row-lastLeadRow)>Math.abs(a.row-lastLeadRow)?b:a); }
+      rowCooldown[pick.row]=stepCount;
+      lastLeadRow=pick.row;
+      let midi=rowToMidi(pick.row,rootPc);
+      if(octChance>0 && Math.random()<octChance){
+        midi += Math.random()<0.5 ? 12 : -12;
+        if(midi<33||midi>88) midi=rowToMidi(pick.row,rootPc);
+      }
+      const vel=Math.max(0.35,Math.min(1, pick.speed/2.6));
+      lead(midi, t, vel);
+    }
   }
   $('crossval').textContent=totalCrossings+' crossings';
 }
@@ -586,6 +617,13 @@ makeSeg('scaleseg', [['minor','Minor'],['dorian','Dorian'],['minpent','Pentatoni
   v=>{ SCALE=SCALES[v]; });
 makeSeg('bassseg', [['1','16ths'],['2','8ths'],['4','Beats']], '1', v=>{ bassMask=+v; });
 makeSeg('rootseg', [['0','A'],['3','C'],['5','D'],['10','G']], '0', v=>{ rootPc=+v; });
+makeSeg('melodyseg', [['free','Free'],['high','Highest'],['low','Lowest'],['smooth','Smooth'],['leaps','Leaps']], 'free',
+  v=>{ melodyMode=v; });
+makeSeg('rangeseg', [['full','Full'],['high','High'],['mid','Mid'],['low','Low']], 'full',
+  v=>{ leadRange = v==='full'?[0,ROWS-1] : v==='high'?[0,8] : v==='mid'?[5,12] : [9,ROWS-1]; });
+makeSeg('leadseg', [['1','16ths'],['2','8ths'],['4','Beats']], '1', v=>{ leadMask=+v; });
+$('leaddensity').oninput=e=>{ leadDensity=+e.target.value/100; $('leaddensityval').textContent=e.target.value+'%'; };
+$('octave').oninput=e=>{ octChance=+e.target.value/100; $('octaveval').textContent=e.target.value+'%'; };
 $('flow').oninput=e=>{ flowSpeed=+e.target.value/100; $('flowval').textContent=flowSpeed.toFixed(1)+'×'; };
 $('count').oninput=e=>{ targetCount=+e.target.value; $('countval').textContent=targetCount; };
 $('turb').oninput=e=>{ turb=+e.target.value/100; $('turbval').textContent=turb.toFixed(1); };

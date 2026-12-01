@@ -10,17 +10,23 @@
     --txt:#dbe7ff; --dim:#7d8aa5; --cyan:#22d3ee; --mag:#e879f9;
   }
   *{box-sizing:border-box}
-  body{margin:0;background:radial-gradient(1200px 700px at 50% -10%, #0d1524 0%, var(--bg) 55%);
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);overflow:hidden;
     color:var(--txt);font-family:'Segoe UI',system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
-  .wrap{max-width:600px;margin:0 auto;padding:22px 16px 40px}
-  header{text-align:center;margin-bottom:14px}
-  h1{font-size:32px;margin:0;font-weight:800;letter-spacing:.22em;
+  canvas{position:fixed;inset:0;width:100vw;height:100vh;display:block;cursor:crosshair;touch-action:none;background:#06070b}
+  .wrap{position:fixed;left:14px;top:14px;bottom:14px;width:376px;z-index:5;overflow-y:auto;
+    padding:18px 16px 22px;border:1px solid var(--line);border-radius:14px;
+    background:rgba(8,11,18,.68);backdrop-filter:blur(16px) saturate(1.25);-webkit-backdrop-filter:blur(16px) saturate(1.25);
+    box-shadow:0 8px 40px rgba(0,0,0,.5);transition:opacity .25s ease;scrollbar-width:thin}
+  body.ui-hidden .wrap{opacity:0;pointer-events:none}
+  .uibtns{position:fixed;top:14px;right:14px;z-index:6;display:flex;gap:8px}
+  .uibtns button{background:rgba(16,20,31,.72);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+  @media (max-width:760px){ .wrap{left:8px;right:8px;top:8px;bottom:auto;width:auto;max-height:64vh} }
+  header{text-align:left;margin-bottom:6px}
+  h1{font-size:24px;margin:0;font-weight:800;letter-spacing:.22em;
     background:linear-gradient(90deg,var(--cyan),var(--mag));-webkit-background-clip:text;background-clip:text;color:transparent;
     text-shadow:0 0 32px rgba(34,211,238,.15)}
-  .sub{color:var(--dim);font-size:14px;margin-top:5px;letter-spacing:.06em}
-  .stage{background:var(--panel);border:1px solid var(--line);border-radius:10px;
-    padding:14px;box-shadow:0 0 44px rgba(34,211,238,.07), 0 4px 18px rgba(0,0,0,.5)}
-  canvas{display:block;width:100%;height:auto;border-radius:6px;cursor:crosshair;touch-action:none;background:#06070b}
+  .sub{color:var(--dim);font-size:13px;margin-top:4px;letter-spacing:.06em}
   .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;margin-top:12px}
   button{font-family:inherit;font-size:15px;background:var(--panel2);color:var(--txt);
     border:1px solid var(--line);border-radius:8px;padding:8px 16px;cursor:pointer}
@@ -29,12 +35,14 @@
     box-shadow:0 0 18px rgba(34,211,238,.35)}
   button.on{background:#164e63;border-color:var(--cyan);color:#fff;box-shadow:0 0 12px rgba(34,211,238,.35)}
   button.small{padding:6px 12px;font-size:13px}
-  .panel{margin-top:14px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+  .panel{margin-top:14px;background:rgba(13,17,27,.55);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
   .panel h2{font-size:12px;letter-spacing:.24em;text-transform:uppercase;color:var(--dim);margin:0 0 10px;font-weight:600;text-align:center}
   label{font-size:14px;color:var(--dim);display:flex;align-items:center;gap:8px}
   input[type=range]{accent-color:var(--cyan);width:118px}
   select{font-family:inherit;font-size:14px;background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:4px 6px}
-  .seg{display:inline-flex;gap:4px}
+  .seg{display:inline-flex;gap:4px;flex-wrap:wrap}
+  .panel .row{justify-content:flex-start}
+  .panel label{flex-wrap:wrap}
   .seg button{padding:5px 11px;font-size:13px}
   .seg button.on{background:#164e63;border-color:var(--cyan);color:#fff;box-shadow:0 0 10px rgba(34,211,238,.3)}
   .mutes label{gap:5px;color:var(--txt)}
@@ -46,25 +54,27 @@
 </style>
 </head>
 <body>
+<canvas id="paper" width="640" height="720"></canvas>
+<div class="uibtns">
+  <button id="hideui" class="small">Hide UI</button>
+  <button id="fsbtn" class="small">⛶ Fullscreen</button>
+</div>
 <div class="wrap">
   <header>
     <h1>FLOW FIELD</h1>
     <div class="sub">particles in a current — crossings sing, the riverbed is techno</div>
   </header>
 
-  <div class="stage">
-    <canvas id="paper" width="640" height="720"></canvas>
-    <div class="row">
-      <button id="play" class="primary">▶ Play</button>
-      <button id="dice">🎲 Dice</button>
-      <button id="freeze">Freeze field</button>
-    </div>
-    <div class="row">
-      <button id="png" class="small">Save PNG</button>
-      <button id="share" class="small">Copy seed link</button>
-    </div>
-    <div class="seedline">seed <b id="seedval">—</b> · bar <span id="barval">0</span> · <span id="crossval">0 crossings</span></div>
+  <div class="row">
+    <button id="play" class="primary">▶ Play</button>
+    <button id="dice">🎲 Dice</button>
+    <button id="freeze">Freeze field</button>
   </div>
+  <div class="row">
+    <button id="png" class="small">Save PNG</button>
+    <button id="share" class="small">Copy seed link</button>
+  </div>
+  <div class="seedline">seed <b id="seedval">—</b> · bar <span id="barval">0</span> · <span id="crossval">0 crossings</span></div>
 
   <div class="panel">
     <h2>Field</h2>
@@ -95,6 +105,26 @@
     <div class="row">
       <label>Density <input id="leaddensity" type="range" min="10" max="100" value="100"><span class="val" id="leaddensityval">100%</span></label>
       <label>Octave jumps <input id="octave" type="range" min="0" max="40" value="0"><span class="val" id="octaveval">0%</span></label>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Drums</h2>
+    <div class="row" style="margin-top:0">
+      <label>Kick <span class="seg" id="kickseg"></span></label>
+      <label><input id="kickden" type="range" min="0" max="100" value="100"><span class="val" id="kickdenval">100%</span></label>
+    </div>
+    <div class="row">
+      <label>Clap <span class="seg" id="clapseg"></span></label>
+      <label><input id="clapden" type="range" min="0" max="100" value="100"><span class="val" id="clapdenval">100%</span></label>
+    </div>
+    <div class="row">
+      <label>Hats <span class="seg" id="hatseg"></span></label>
+      <label><input id="hatden" type="range" min="0" max="100" value="100"><span class="val" id="hatdenval">100%</span></label>
+    </div>
+    <div class="row">
+      <label>Swing <input id="swing" type="range" min="0" max="40" value="0"><span class="val" id="swingval">0%</span></label>
+      <label>Burst response <input id="burst" type="range" min="0" max="100" value="60"><span class="val" id="burstval">60%</span></label>
     </div>
   </div>
 
@@ -155,12 +185,29 @@ let flowSpeed=1.0, turb=1.1, targetCount=200;
 let lastBassMidi=45, totalCrossings=0;
 let stepCount=0; const rowCooldown=new Array(ROWS).fill(-9);
 let melodyMode='free', leadRange=[0,ROWS-1], leadMask=1, leadDensity=1, octChance=0, lastLeadRow=null;
+let kickPat='four', clapPat='back', hatPat='offbeat';
+let kickDen=1, clapDen=1, hatDen=1, swingAmt=0, burstAmt=0.6;
 
 const $=id=>document.getElementById(id);
 $('seedval').textContent=seed;
 
 const cv=$('paper'), ctx=cv.getContext('2d');
-const W=cv.width, H=cv.height, BAND=H/ROWS;
+let W=640, H=720, BAND=H/ROWS;
+/* Full-screen canvas: internal resolution follows the window (DPR capped
+   for performance, total pixels capped too). The sim lives in W×H space,
+   so bands, wrapping and the bass centroid all rescale with the window. */
+function fitCanvas(){
+  const dpr=Math.min(1.5, window.devicePixelRatio||1);
+  let w=Math.round(innerWidth*dpr), h=Math.round(innerHeight*dpr);
+  const maxPx=3400000;
+  if(w*h>maxPx){ const k=Math.sqrt(maxPx/(w*h)); w=Math.round(w*k); h=Math.round(h*k); }
+  W=w; H=h; BAND=H/ROWS; cv.width=W; cv.height=H;
+  if(typeof particles!=='undefined' && particles){
+    for(const p of particles){ if(p.x>=W)p.x%=W; if(p.y>=H)p.y%=H; p.trail=[]; }
+  }
+  ctx.fillStyle='#06070b'; ctx.fillRect(0,0,W,H);
+}
+window.addEventListener('resize', fitCanvas);
 
 /* ================= FLOW FIELD + PARTICLES ================= */
 let phases=[];
@@ -200,6 +247,7 @@ function seedParticles(){
   const r=mulberry32(seed^0x51ab);
   particles=[]; for(let i=0;i<targetCount;i++){ const p=spawnParticle(r,true); p.row=Math.floor(p.y/BAND); p.solo=i<soloistTarget; particles.push(p); }
 }
+fitCanvas();
 seedParticles();
 let pending=[]; // ALL crossings since last step (drums/bursts)
 let pendingLead=[]; // soloist crossings only (the lead voice)
@@ -407,11 +455,28 @@ function playStep(s,t){
   const leadEvts=pendingLead; pendingLead=[];
   const drumsOn=!$('mutedrums').checked;
   if(drumsOn){
-    if(s%4===0) kick(t,1);
-    if(s%4===2) hat(t,true,0.9);
-    else if(evts.length>=2 && s%2===1) hat(t,false,0.55);
-    if(s===4||s===12) clap(t, evts.length>=6?1:0.7);
-    if(evts.length>=9 && s%2===0 && s%4!==0) hat(t,true,0.6); // burst accent
+    // Swing delays odd 16ths; densities gate each part's hits; burst
+    // response turns crossing bursts into extra percussion. Velocities
+    // are humanised ±15% so the backbone doesn't feel pasted on.
+    const tS = (s%2===1) ? t + swingAmt*stepDur() : t;
+    const hum = ()=>0.85+Math.random()*0.3;
+    const kickHit = kickPat==='four' ? s%4===0 : kickPat==='half' ? (s===0||s===8) : kickPat==='offbeat' ? (s===4||s===12) : false;
+    if(kickHit && Math.random()<kickDen) kick(t, hum());
+    const clapHit = clapPat==='back' ? (s===4||s===12) : clapPat==='beats' ? s%4===0 : false;
+    if(clapHit && Math.random()<clapDen) clap(tS, (evts.length>=6?1:0.75)*hum());
+    let hatHit=false, hatOpen=false, hatVel=0.6;
+    if(hatPat==='offbeat'){
+      if(s%4===2){ hatHit=true; hatOpen=true; hatVel=0.9; }
+      else if(s%2===1 && evts.length>=2){ hatHit=true; hatVel=0.55; }
+    } else if(hatPat==='16ths'){
+      hatHit=true; hatOpen=(s%4===2); hatVel=(s%4===2)?0.9:(s%2===0?0.5:0.38);
+    } else if(hatPat==='8ths'){
+      if(s%2===0){ hatHit=true; hatOpen=(s%4===2); hatVel=(s%4===2)?0.9:0.55; }
+    }
+    if(hatHit && Math.random()<hatDen) hat(tS, hatOpen, hatVel*hum());
+    // burst extras: a rush of crossings throws in an extra open hat
+    if(burstAmt>0 && evts.length>=4 && s%2===0 && s%4!==0 && Math.random()<burstAmt*Math.min(1,evts.length/10) && Math.random()<hatDen)
+      hat(tS, true, 0.6*hum());
   }
   // BASS: centroid of the low half of the stream, snapped to root/fifth
   if(!$('mutebass').checked && s%bassMask===0){
@@ -624,11 +689,27 @@ makeSeg('rangeseg', [['full','Full'],['high','High'],['mid','Mid'],['low','Low']
 makeSeg('leadseg', [['1','16ths'],['2','8ths'],['4','Beats']], '1', v=>{ leadMask=+v; });
 $('leaddensity').oninput=e=>{ leadDensity=+e.target.value/100; $('leaddensityval').textContent=e.target.value+'%'; };
 $('octave').oninput=e=>{ octChance=+e.target.value/100; $('octaveval').textContent=e.target.value+'%'; };
+makeSeg('kickseg', [['four','Four'],['half','Half'],['offbeat','Offbeat'],['off','Off']], 'four', v=>{ kickPat=v; });
+makeSeg('clapseg', [['back','Backbeat'],['beats','Beats'],['off','Off']], 'back', v=>{ clapPat=v; });
+makeSeg('hatseg', [['offbeat','Offbeat'],['16ths','16ths'],['8ths','8ths'],['off','Off']], 'offbeat', v=>{ hatPat=v; });
+$('kickden').oninput=e=>{ kickDen=+e.target.value/100; $('kickdenval').textContent=e.target.value+'%'; };
+$('clapden').oninput=e=>{ clapDen=+e.target.value/100; $('clapdenval').textContent=e.target.value+'%'; };
+$('hatden').oninput=e=>{ hatDen=+e.target.value/100; $('hatdenval').textContent=e.target.value+'%'; };
+$('swing').oninput=e=>{ swingAmt=+e.target.value/100; $('swingval').textContent=e.target.value+'%'; };
+$('burst').oninput=e=>{ burstAmt=+e.target.value/100; $('burstval').textContent=e.target.value+'%'; };
 $('flow').oninput=e=>{ flowSpeed=+e.target.value/100; $('flowval').textContent=flowSpeed.toFixed(1)+'×'; };
 $('count').oninput=e=>{ targetCount=+e.target.value; $('countval').textContent=targetCount; };
 $('turb').oninput=e=>{ turb=+e.target.value/100; $('turbval').textContent=turb.toFixed(1); };
 $('solos').oninput=e=>{ soloistTarget=+e.target.value; $('solosval').textContent=soloistTarget; };
 $('png').onclick=()=>{const a=document.createElement('a'); a.download='flow-field-seed-'+seed+'.png'; a.href=cv.toDataURL('image/png'); a.click()};
+$('hideui').onclick=e=>{
+  const hidden=document.body.classList.toggle('ui-hidden');
+  e.target.textContent=hidden?'Show UI':'Hide UI';
+};
+$('fsbtn').onclick=()=>{
+  if(document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen().catch(()=>{});
+};
 $('share').onclick=e=>{
   const url=location.origin+location.pathname+'?seed='+seed;
   (navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>{e.target.textContent='Copied ✓'; setTimeout(()=>e.target.textContent='Copy seed link',1500)}).catch(()=>{prompt('Copy this link:',url)});

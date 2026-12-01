@@ -187,6 +187,13 @@ let stepCount=0; const rowCooldown=new Array(ROWS).fill(-9);
 let melodyMode='free', leadRange=[0,ROWS-1], leadMask=1, leadDensity=1, octChance=0, lastLeadRow=null;
 let kickPat='four', clapPat='back', hatPat='offbeat';
 let kickDen=1, clapDen=1, hatDen=1, swingAmt=0, burstAmt=0.6;
+/* Slider smoothing: handlers set TARGETS and tick() eases the live
+   values toward them, so a drag becomes one glide instead of dozens of
+   abrupt jumps (the "jitter"). Tempo is worse — every input event used
+   to rebase the transport — so it is debounced and applied once. */
+const targets={ flow:1.0, turb:1.1, swing:0, burst:0.6, kickDen:1, clapDen:1, hatDen:1, leadDen:1, oct:0 };
+function ease(cur,tgt,k){ return Math.abs(tgt-cur)<0.002 ? tgt : cur+(tgt-cur)*k; }
+let simFrame=0;
 
 const $=id=>document.getElementById(id);
 $('seedval').textContent=seed;
@@ -289,17 +296,32 @@ function stepParticles(dt){
   }
   particles=keep;
   const r=rng;
-  while(particles.length<targetCount) { const p=spawnParticle(r,true); p.row=Math.floor(p.y/BAND); p.solo=false; particles.push(p); }
-  // keep exactly soloistTarget soloists: promote survivors when one dies,
-  // demote when the user turns the count down
-  let solos=particles.reduce((n,p)=>n+(p.solo?1:0),0);
-  while(solos<soloistTarget && particles.length>solos){
-    const p=particles[Math.floor(r()*particles.length)];
-    if(!p.solo){ p.solo=true; solos++; }
+  // Counts glide too: at most 3 particles in or out per frame, so
+  // dragging the Particles slider doesn't dump or drain the river at
+  // once, and soloists promote/demote one at a time, a few times a
+  // second, instead of all in a single frame.
+  if(particles.length<targetCount){
+    const add=Math.min(3, targetCount-particles.length);
+    for(let i=0;i<add;i++){ const p=spawnParticle(r,true); p.row=Math.floor(p.y/BAND); p.solo=false; particles.push(p); }
+  } else if(particles.length>targetCount){
+    // trim non-soloists first, so draining the river doesn't strip the
+    // lead voices before the background
+    let n=Math.min(3, particles.length-targetCount);
+    for(let i=particles.length-1;i>=0 && n>0;i--){
+      if(!particles[i].solo){ particles.splice(i,1); n--; }
+    }
+    if(n>0) particles.splice(0, n);
   }
-  while(solos>soloistTarget){
-    const p=particles[Math.floor(r()*particles.length)];
-    if(p.solo){ p.solo=false; solos--; }
+  simFrame++;
+  if(simFrame%12===0){
+    const solos=particles.reduce((n,p)=>n+(p.solo?1:0),0);
+    if(solos<soloistTarget){
+      const cand=particles.filter(p=>!p.solo);
+      if(cand.length) cand[Math.floor(r()*cand.length)].solo=true;
+    } else if(solos>soloistTarget){
+      const cand=particles.filter(p=>p.solo);
+      if(cand.length) cand[Math.floor(r()*cand.length)].solo=false;
+    }
   }
 }
 
@@ -539,6 +561,11 @@ function timeOf(abs){ return tStart + (abs-tStep0)*stepDur(); }
 function tick(){
   if(!playing) return;
   if(AC.state!=='running') AC.resume();
+  flowSpeed=ease(flowSpeed,targets.flow,0.22); turb=ease(turb,targets.turb,0.22);
+  swingAmt=ease(swingAmt,targets.swing,0.3); burstAmt=ease(burstAmt,targets.burst,0.3);
+  kickDen=ease(kickDen,targets.kickDen,0.3); clapDen=ease(clapDen,targets.clapDen,0.3);
+  hatDen=ease(hatDen,targets.hatDen,0.3); leadDensity=ease(leadDensity,targets.leadDen,0.3);
+  octChance=ease(octChance,targets.oct,0.3);
   // 0.32s lookahead: UI work (native dropdowns, scrolling, repainting the
   // big canvas) can stall the main thread for 100ms+; at 0.15s those
   // stalls ate the schedule and the audio audibly gapped.
@@ -650,14 +677,23 @@ $('dice').onclick=()=>{
   ctx.fillStyle='#06070b'; ctx.fillRect(0,0,W,H);
 };
 $('freeze').onclick=e=>{frozen=!frozen; e.target.classList.toggle('on',frozen); e.target.textContent=frozen?'Field frozen':'Freeze field'};
-$('tempo').oninput=e=>{
+let tempoTimer=null;
+function applyTempo(v){
   if(playing){
     const cur=absStepAt(AC.currentTime);
-    tempo=+e.target.value;
+    tempo=v;
     tStart=AC.currentTime+0.05; tStep0=cur; nextToSchedule=cur;
-  } else tempo=+e.target.value;
-  $('tempoval').textContent=tempo;
+  } else tempo=v;
   if(delayNode) delayNode.delayTime.setTargetAtTime(stepDur()*3, AC.currentTime, 0.05);
+}
+$('tempo').oninput=e=>{
+  // Label updates instantly; the transport rebases ONCE, 220ms after
+  // the drag settles — rebasing on every input event was the worst
+  // source of audible jitter.
+  const v=+e.target.value;
+  $('tempoval').textContent=v;
+  clearTimeout(tempoTimer);
+  tempoTimer=setTimeout(()=>applyTempo(v), 220);
 };
 /* Segmented pickers instead of native <select>s for every control that
    might be touched mid-play: opening a native dropdown blocks the page's
@@ -687,19 +723,19 @@ makeSeg('melodyseg', [['free','Free'],['high','Highest'],['low','Lowest'],['smoo
 makeSeg('rangeseg', [['full','Full'],['high','High'],['mid','Mid'],['low','Low']], 'full',
   v=>{ leadRange = v==='full'?[0,ROWS-1] : v==='high'?[0,8] : v==='mid'?[5,12] : [9,ROWS-1]; });
 makeSeg('leadseg', [['1','16ths'],['2','8ths'],['4','Beats']], '1', v=>{ leadMask=+v; });
-$('leaddensity').oninput=e=>{ leadDensity=+e.target.value/100; $('leaddensityval').textContent=e.target.value+'%'; };
-$('octave').oninput=e=>{ octChance=+e.target.value/100; $('octaveval').textContent=e.target.value+'%'; };
+$('leaddensity').oninput=e=>{ targets.leadDen=+e.target.value/100; $('leaddensityval').textContent=e.target.value+'%'; };
+$('octave').oninput=e=>{ targets.oct=+e.target.value/100; $('octaveval').textContent=e.target.value+'%'; };
 makeSeg('kickseg', [['four','Four'],['half','Half'],['offbeat','Offbeat'],['off','Off']], 'four', v=>{ kickPat=v; });
 makeSeg('clapseg', [['back','Backbeat'],['beats','Beats'],['off','Off']], 'back', v=>{ clapPat=v; });
 makeSeg('hatseg', [['offbeat','Offbeat'],['16ths','16ths'],['8ths','8ths'],['off','Off']], 'offbeat', v=>{ hatPat=v; });
-$('kickden').oninput=e=>{ kickDen=+e.target.value/100; $('kickdenval').textContent=e.target.value+'%'; };
-$('clapden').oninput=e=>{ clapDen=+e.target.value/100; $('clapdenval').textContent=e.target.value+'%'; };
-$('hatden').oninput=e=>{ hatDen=+e.target.value/100; $('hatdenval').textContent=e.target.value+'%'; };
-$('swing').oninput=e=>{ swingAmt=+e.target.value/100; $('swingval').textContent=e.target.value+'%'; };
-$('burst').oninput=e=>{ burstAmt=+e.target.value/100; $('burstval').textContent=e.target.value+'%'; };
-$('flow').oninput=e=>{ flowSpeed=+e.target.value/100; $('flowval').textContent=flowSpeed.toFixed(1)+'×'; };
+$('kickden').oninput=e=>{ targets.kickDen=+e.target.value/100; $('kickdenval').textContent=e.target.value+'%'; };
+$('clapden').oninput=e=>{ targets.clapDen=+e.target.value/100; $('clapdenval').textContent=e.target.value+'%'; };
+$('hatden').oninput=e=>{ targets.hatDen=+e.target.value/100; $('hatdenval').textContent=e.target.value+'%'; };
+$('swing').oninput=e=>{ targets.swing=+e.target.value/100; $('swingval').textContent=e.target.value+'%'; };
+$('burst').oninput=e=>{ targets.burst=+e.target.value/100; $('burstval').textContent=e.target.value+'%'; };
+$('flow').oninput=e=>{ targets.flow=+e.target.value/100; $('flowval').textContent=(+e.target.value/100).toFixed(1)+'×'; };
 $('count').oninput=e=>{ targetCount=+e.target.value; $('countval').textContent=targetCount; };
-$('turb').oninput=e=>{ turb=+e.target.value/100; $('turbval').textContent=turb.toFixed(1); };
+$('turb').oninput=e=>{ targets.turb=+e.target.value/100; $('turbval').textContent=(+e.target.value/100).toFixed(1); };
 $('solos').oninput=e=>{ soloistTarget=+e.target.value; $('solosval').textContent=soloistTarget; };
 $('png').onclick=()=>{const a=document.createElement('a'); a.download='flow-field-seed-'+seed+'.png'; a.href=cv.toDataURL('image/png'); a.click()};
 $('hideui').onclick=e=>{

@@ -728,7 +728,7 @@ seedTracers();
    glow through the black. Scenes are pure backdrop: they never touch
    the sim or the music. Rendered at half resolution for performance. */
 const bgEl=$('bg'), bctx=bgEl.getContext('2d');
-let BW=2, BH=2, scene='off';
+let BW=2, BH=2, scene='off', sceneBrightBase=0.55;
 let nebSprites=[], stars=[], drops=[], sceneT=0;
 function fitBg(){
   BW=Math.max(2, Math.round(innerWidth*0.5)); BH=Math.max(2, Math.round(innerHeight*0.5));
@@ -810,17 +810,22 @@ function drawScene(dt){
   // only as long as it should.
   const k=BW/W;
   if(beatPulse>0.02){
-    const R=140*S*k;
+    // in-your-face beat: bright core + big halo + the whole backdrop
+    // pumps with the kick
+    const R=200*S*k;
     const gr=bctx.createRadialGradient(BW/2,BH/2,0,BW/2,BH/2,R);
-    gr.addColorStop(0,`hsla(${205+hueDrift},100%,65%,${0.20*beatPulse})`);
+    gr.addColorStop(0,`hsla(${205+hueDrift},100%,66%,${0.38*beatPulse})`);
     gr.addColorStop(1,'hsla(0,0%,0%,0)');
     bctx.fillStyle=gr; bctx.beginPath(); bctx.arc(BW/2,BH/2,R,0,7); bctx.fill();
-    beatPulse*=Math.pow(0.93, Math.max(0.2,dt));
+    bctx.fillStyle=`hsla(${205+hueDrift},100%,78%,${0.35*beatPulse})`;
+    bctx.beginPath(); bctx.arc(BW/2,BH/2,30*S*k,0,7); bctx.fill();
+    bgEl.style.filter=`brightness(${sceneBrightBase*(1+0.3*beatPulse)})`;
+    beatPulse*=Math.pow(0.95, Math.max(0.2,dt));
   }
   for(let i=ripples.length-1;i>=0;i--){
-    const rp=ripples[i]; rp.r+=8*S*Math.max(0.2,dt); rp.a*=Math.pow(0.972, Math.max(0.2,dt));
+    const rp=ripples[i]; rp.r+=9*S*Math.max(0.2,dt); rp.a*=Math.pow(0.972, Math.max(0.2,dt));
     if(rp.a<0.02 || rp.r>Math.hypot(W,H)/2){ ripples.splice(i,1); continue; }
-    bctx.strokeStyle=`hsla(${205+hueDrift},100%,72%,${rp.a*0.55})`; bctx.lineWidth=1.6;
+    bctx.strokeStyle=`hsla(${205+hueDrift},100%,74%,${rp.a*0.85})`; bctx.lineWidth=2.6;
     bctx.beginPath(); bctx.arc(BW/2, BH/2, rp.r*k, 0, 7); bctx.stroke();
   }
 }
@@ -899,9 +904,9 @@ function frame(now){
     }
     if(p.flash>0.03){ // reactive light: a soft glow that decays per frame
       ctx.save(); ctx.globalCompositeOperation='lighter';
-      const R=30*S*p.flash;
+      const R=44*S*p.flash;
       const gr=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,R);
-      gr.addColorStop(0,`hsla(${hue},100%,75%,${0.55*p.flash})`);
+      gr.addColorStop(0,`hsla(${hue},100%,75%,${0.7*p.flash})`);
       gr.addColorStop(1,'hsla(0,0%,0%,0)');
       ctx.fillStyle=gr; ctx.beginPath(); ctx.arc(p.x,p.y,R,0,7); ctx.fill();
       ctx.restore();
@@ -911,19 +916,22 @@ function frame(now){
   // floating note names: rise and fade over ~0.9s from where they played
   if(noteLabels.length){
     ctx.textAlign='center';
-    ctx.font=`800 ${Math.round(24+8*S)}px "Segoe UI",system-ui,sans-serif`;
+    ctx.font=`800 ${Math.round(34+10*S)}px "Segoe UI",system-ui,sans-serif`;
     ctx.lineJoin='round';
     for(let i=noteLabels.length-1;i>=0;i--){
-      const L=noteLabels[i], age=(now-L.born)/900;
+      const L=noteLabels[i], age=(now-L.born)/1150;
       if(age>=1){ noteLabels.splice(i,1); continue; }
-      const y=L.y - age*40*S - 14;
-      ctx.lineWidth=5; ctx.strokeStyle=`rgba(2,4,10,${0.4*(1-age)})`;
+      const y=L.y - age*52*S - 16;
+      ctx.shadowColor=`hsla(${L.hue},100%,70%,${0.85*(1-age)})`;
+      ctx.shadowBlur=16;
+      ctx.lineWidth=6; ctx.strokeStyle=`rgba(2,4,10,${0.45*(1-age)})`;
       ctx.strokeText(L.text, L.x, y);
       ctx.fillStyle = L.bass
-        ? `hsla(${L.hue},90%,74%,${0.85*(1-age)})`
-        : `hsla(${L.hue},100%,84%,${1-age})`;
+        ? `hsla(${L.hue},90%,76%,${0.9*(1-age)})`
+        : `hsla(${L.hue},100%,86%,${1-age})`;
       ctx.fillText(L.text, L.x, y);
     }
+    ctx.shadowBlur=0;
   }
 }
 ctx.fillStyle='#06070b'; ctx.fillRect(0,0,W,H);
@@ -1017,7 +1025,7 @@ makeSeg('styleseg', [['river','River'],['eddies','Eddies'],['drift','Drift'],['s
   v=>{ fieldStyle=FIELD_STYLES[v]||FIELD_STYLES.river; });
 makeSeg('sceneseg', [['off','Off'],['nebula','Nebula'],['stars','Stars'],['rain','Rain'],['aurora','Aurora']], 'off',
   v=>{ scene=v; initScene(); });
-$('scenebright').oninput=e=>{ bgEl.style.filter=`brightness(${+e.target.value/100})`; $('scenebrightval').textContent=e.target.value+'%'; };
+$('scenebright').oninput=e=>{ sceneBrightBase=+e.target.value/100; bgEl.style.filter=`brightness(${sceneBrightBase})`; $('scenebrightval').textContent=e.target.value+'%'; };
 makeSeg('scaleseg', [['minor','Minor'],['dorian','Dorian'],['minpent','Pentatonic'],['harmonic','Harmonic']], 'minor',
   v=>{ SCALE=SCALES[v]; });
 makeSeg('bassseg', [['1','16ths'],['2','8ths'],['4','Beats']], '1', v=>{ bassMask=+v; });

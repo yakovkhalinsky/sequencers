@@ -528,7 +528,8 @@ function kick(t,vel){
   const gc=AC.createGain(); env(gc,t,0.18*vel,0.001,0.015);
   s.connect(f); f.connect(gc); gc.connect(master); s.start(t); s.stop(t+0.03);
   duck(t);
-  ripples.push({r:0,a:0.55}); if(ripples.length>5) ripples.shift();
+  ripples.push({r:0,a:0.85}); if(ripples.length>5) ripples.shift();
+  beatPulse=1;
   midiDrum('kick', 36, vel, t, 0.24);
 }
 
@@ -695,6 +696,7 @@ document.addEventListener('visibilitychange',()=>{ if(playing && !document.hidde
 
 /* ================= VISUAL STATE (reactive light, current, palette) ================= */
 let noteLabels=[];           // floating note names where notes played
+let beatPulse=0;             // centre halo strength, set to 1 by kick()
 const NOTE_NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 function noteName(m){ return NOTE_NAMES[((m%12)+12)%12] + (Math.floor(m/12)-1); }
 let lastBassLabel=-1;
@@ -801,6 +803,26 @@ function drawScene(dt){
     }
     bctx.globalCompositeOperation='source-over';
   }
+  // The beat, at the centre: a throbbing halo + expanding ring per
+  // kick. Drawn HERE, not on the particle canvas — that canvas fades
+  // instead of clearing, so rings there stacked into a permanent
+  // bullseye. The bg canvas clears every frame, so each ring lives
+  // only as long as it should.
+  const k=BW/W;
+  if(beatPulse>0.02){
+    const R=140*S*k;
+    const gr=bctx.createRadialGradient(BW/2,BH/2,0,BW/2,BH/2,R);
+    gr.addColorStop(0,`hsla(${205+hueDrift},100%,65%,${0.20*beatPulse})`);
+    gr.addColorStop(1,'hsla(0,0%,0%,0)');
+    bctx.fillStyle=gr; bctx.beginPath(); bctx.arc(BW/2,BH/2,R,0,7); bctx.fill();
+    beatPulse*=Math.pow(0.93, Math.max(0.2,dt));
+  }
+  for(let i=ripples.length-1;i>=0;i--){
+    const rp=ripples[i]; rp.r+=8*S*Math.max(0.2,dt); rp.a*=Math.pow(0.972, Math.max(0.2,dt));
+    if(rp.a<0.02 || rp.r>Math.hypot(W,H)/2){ ripples.splice(i,1); continue; }
+    bctx.strokeStyle=`hsla(${205+hueDrift},100%,72%,${rp.a*0.55})`; bctx.lineWidth=1.6;
+    bctx.beginPath(); bctx.arc(BW/2, BH/2, rp.r*k, 0, 7); bctx.stroke();
+  }
 }
 fitBg();
 
@@ -810,7 +832,7 @@ function frame(now){
   requestAnimationFrame(frame);
   let dt=(now-lastFrame)/16.667; lastFrame=now;
   if(dt>6) dt=6; if(dt<0) dt=0;
-  if(scene!=='off' && dt>0) drawScene(Math.min(dt,3));
+  if(dt>0 && (scene!=='off' || ripples.length>0 || beatPulse>0.02)) drawScene(Math.min(dt,3));
   if(playing && dt>0) stepParticles(dt);
   hueDrift += (hueDriftT-hueDrift)*0.01*Math.max(0.2,dt);
   // trails: translucent fade instead of a clear
@@ -834,13 +856,6 @@ function frame(now){
   ctx.strokeStyle='rgba(120,200,255,0.045)'; ctx.lineWidth=1; ctx.beginPath();
   for(let y=1;y<ROWS;y++){ ctx.moveTo(0,y*BAND); ctx.lineTo(W,y*BAND); }
   ctx.stroke();
-  // kick ripples: rings rising from the bottom centre on every kick
-  for(let i=ripples.length-1;i>=0;i--){
-    const rp=ripples[i]; rp.r+=6.5*S*Math.max(0.2,dt); rp.a*=Math.pow(0.965, Math.max(0.2,dt));
-    if(rp.a<0.02 || rp.r>H*1.25){ ripples.splice(i,1); continue; }
-    ctx.strokeStyle=`hsla(${205+hueDrift},100%,70%,${rp.a*0.5})`; ctx.lineWidth=2;
-    ctx.beginPath(); ctx.arc(W/2, H, rp.r, 0, 7); ctx.stroke();
-  }
   ctx.lineCap='round';
   for(const p of particles){
     if(!p.trail || p.trail.length<2) continue;
@@ -896,14 +911,18 @@ function frame(now){
   // floating note names: rise and fade over ~0.9s from where they played
   if(noteLabels.length){
     ctx.textAlign='center';
-    ctx.font=`700 ${Math.round(11+3*S)}px "Segoe UI",system-ui,sans-serif`;
+    ctx.font=`800 ${Math.round(24+8*S)}px "Segoe UI",system-ui,sans-serif`;
+    ctx.lineJoin='round';
     for(let i=noteLabels.length-1;i>=0;i--){
       const L=noteLabels[i], age=(now-L.born)/900;
       if(age>=1){ noteLabels.splice(i,1); continue; }
+      const y=L.y - age*40*S - 14;
+      ctx.lineWidth=5; ctx.strokeStyle=`rgba(2,4,10,${0.4*(1-age)})`;
+      ctx.strokeText(L.text, L.x, y);
       ctx.fillStyle = L.bass
-        ? `hsla(${L.hue},90%,72%,${0.8*(1-age)})`
-        : `hsla(${L.hue},100%,82%,${1-age})`;
-      ctx.fillText(L.text, L.x, L.y - age*26*S - 10);
+        ? `hsla(${L.hue},90%,74%,${0.85*(1-age)})`
+        : `hsla(${L.hue},100%,84%,${1-age})`;
+      ctx.fillText(L.text, L.x, y);
     }
   }
 }

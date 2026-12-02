@@ -109,6 +109,20 @@
   </div>
 
   <div class="panel">
+    <h2>Bass</h2>
+    <div class="row" style="margin-top:0">
+      <label>Movement <span class="seg" id="bassmodeseg"></span></label>
+    </div>
+    <div class="row">
+      <label>Variation <input id="bassvar" type="range" min="0" max="100" value="35"><span class="val" id="bassvarval">35%</span></label>
+      <label>Octave pops <input id="bassoct" type="range" min="0" max="100" value="25"><span class="val" id="bassoctval">25%</span></label>
+    </div>
+    <div class="row">
+      <label>Gate <input id="bassgate" type="range" min="40" max="160" value="100"><span class="val" id="bassgateval">100%</span></label>
+    </div>
+  </div>
+
+  <div class="panel">
     <h2>Drums</h2>
     <div class="row" style="margin-top:0">
       <label>Kick <span class="seg" id="kickseg"></span></label>
@@ -187,11 +201,12 @@ let stepCount=0; const rowCooldown=new Array(ROWS).fill(-9);
 let melodyMode='free', leadRange=[0,ROWS-1], leadMask=1, leadDensity=1, octChance=0, lastLeadRow=null;
 let kickPat='four', clapPat='back', hatPat='offbeat';
 let kickDen=1, clapDen=1, hatDen=1, swingAmt=0, burstAmt=0.6;
+let bassMode='drive', bassVar=0.35, bassOct=0.25, bassGate=1, bassColourPc=-1;
 /* Slider smoothing: handlers set TARGETS and tick() eases the live
    values toward them, so a drag becomes one glide instead of dozens of
    abrupt jumps (the "jitter"). Tempo is worse — every input event used
    to rebase the transport — so it is debounced and applied once. */
-const targets={ flow:1.0, turb:1.1, swing:0, burst:0.6, kickDen:1, clapDen:1, hatDen:1, leadDen:1, oct:0 };
+const targets={ flow:1.0, turb:1.1, swing:0, burst:0.6, kickDen:1, clapDen:1, hatDen:1, leadDen:1, oct:0, bassVar:0.35, bassOct:0.25, bassGate:1 };
 function ease(cur,tgt,k){ return Math.abs(tgt-cur)<0.002 ? tgt : cur+(tgt-cur)*k; }
 let simFrame=0;
 
@@ -438,17 +453,19 @@ function lead(midi,t,vel){
   activeLead={o,o2,g};
   midiLead(midi, vel, t, 0.26);
 }
-function bass16(midi,t,vel){
+function bass16(midi,t,vel,gate=1){
+  gate=Math.min(1.8, Math.max(0.3, gate));
   const f=440*Math.pow(2,(midi-69)/12);
   const o=AC.createOscillator(); o.type='sawtooth'; o.frequency.value=f;
   const sub=AC.createOscillator(); sub.type='square'; sub.frequency.value=f/2;
   const fl=AC.createBiquadFilter(); fl.type='lowpass'; fl.Q.value=8;
-  fl.frequency.setValueAtTime(1000*vel+250,t); fl.frequency.exponentialRampToValueAtTime(240,t+0.16);
-  const g=AC.createGain(); env(g,t,0.36*vel,0.002,0.23);
+  fl.frequency.setValueAtTime(1000*vel+250,t); fl.frequency.exponentialRampToValueAtTime(240,t+0.16*Math.sqrt(gate));
+  const g=AC.createGain(); env(g,t,0.36*vel,0.002,0.23*gate);
   const gs=AC.createGain(); gs.gain.value=0.35;
   o.connect(fl); sub.connect(gs); gs.connect(fl); fl.connect(g); g.connect(bassBus);
-  o.start(t); sub.start(t); o.stop(t+0.27); sub.stop(t+0.27);
-  midiNote(1, midi, vel, t, 0.23);
+  const len=0.05+0.22*gate;
+  o.start(t); sub.start(t); o.stop(t+len+0.05); sub.stop(t+len+0.05);
+  midiNote(1, midi, vel, t, 0.23*gate);
 }
 let noiseBuf=null;
 function noiseSrc(){
@@ -513,19 +530,46 @@ function playStep(s,t){
     if(burstAmt>0 && evts.length>=4 && s%2===0 && s%4!==0 && Math.random()<burstAmt*Math.min(1,evts.length/10) && Math.random()<hatDen)
       hat(tS, true, 0.6*hum());
   }
-  // BASS: centroid of the low half of the stream, snapped to root/fifth
-  if(!$('mutebass').checked && s%bassMask===0){
-    let sum=0,n=0;
-    for(const p of particles){ if(p.y>H*0.45){ sum+=p.y; n++; } }
-    if(n>4){
-      const row=Math.max(0,Math.min(ROWS-1,Math.floor((sum/n)/BAND)));
-      let m=rowToMidi(row,rootPc);
-      while(m>45)m-=12; while(m<33)m+=12;
-      const pc=((m-45-rootPc)%12+12)%12; if(pc!==0&&pc!==7){ m+=(pc<4?-pc:7-pc); }
-      lastBassMidi=m;
-      bass16(m,t,(s%4===0)?1:0.8);
-    } else {
-      bass16(lastBassMidi,t,s%2===0?0.45:0.32);
+  // BASS: centroid of the low half of the stream, snapped to root/fifth —
+  // then given movement on a short techno leash: a per-bar phrase plan
+  // picks ONE colour note (♭7, ♭3 or 4th) that may lean into the bar's
+  // second half, plus octave pops. Variation at 0 = the old root/fifth
+  // machine, unchanged.
+  if(!$('mutebass').checked){
+    if(s===0){
+      bassColourPc = Math.random()<bassVar ? [10,10,3,3,5][Math.floor(Math.random()*5)] : -1;
+    }
+    let fire=false, vel=0.8, gate=bassGate;
+    if(bassMode==='drive' || bassMode==='octave'){
+      fire = s%bassMask===0; vel = (s%4===0)?1:0.8;
+    } else if(bassMode==='offbeat'){
+      fire = (s%4===2) || s===0; vel = (s%4===2)?0.95:1;
+    } else if(bassMode==='pulse'){
+      if(s%4===0){ fire=true; vel=1; gate=bassGate*1.5; }
+      else if(s%2===1 && Math.random()<0.3){ fire=true; vel=0.35; gate=bassGate*0.6; }
+    }
+    if(fire){
+      let sum=0,n=0;
+      for(const p of particles){ if(p.y>H*0.45){ sum+=p.y; n++; } }
+      let m;
+      if(n>4){
+        const row=Math.max(0,Math.min(ROWS-1,Math.floor((sum/n)/BAND)));
+        m=rowToMidi(row,rootPc);
+        while(m>45)m-=12; while(m<33)m+=12;
+        const pc=((m-45-rootPc)%12+12)%12; if(pc!==0&&pc!==7){ m+=(pc<4?-pc:7-pc); }
+        if(bassColourPc>=0 && s>=8 && Math.random()<0.65){
+          const cur=((m-45-rootPc)%12+12)%12;
+          let d=((bassColourPc-cur)%12+12)%12; if(d>6)d-=12;
+          m+=d;
+          while(m>45)m-=12; while(m<33)m+=12;
+        }
+        lastBassMidi=m;
+      } else {
+        m=lastBassMidi; vel*=0.55;
+      }
+      const octP = bassMode==='octave' ? Math.max(bassOct,0.55) : bassOct;
+      if(Math.random()<octP && (bassMode==='octave' || s%2===1)) m+=12;
+      bass16(m,t,vel,gate);
     }
   }
   // LEAD: band crossings, fastest first, up to 3 as a quick arp.
@@ -579,6 +623,8 @@ function tick(){
   kickDen=ease(kickDen,targets.kickDen,0.3); clapDen=ease(clapDen,targets.clapDen,0.3);
   hatDen=ease(hatDen,targets.hatDen,0.3); leadDensity=ease(leadDensity,targets.leadDen,0.3);
   octChance=ease(octChance,targets.oct,0.3);
+  bassVar=ease(bassVar,targets.bassVar,0.3); bassOct=ease(bassOct,targets.bassOct,0.3);
+  bassGate=ease(bassGate,targets.bassGate,0.3);
   // 0.32s lookahead: UI work (native dropdowns, scrolling, repainting the
   // big canvas) can stall the main thread for 100ms+; at 0.15s those
   // stalls ate the schedule and the audio audibly gapped.
@@ -738,6 +784,10 @@ makeSeg('rangeseg', [['full','Full'],['high','High'],['mid','Mid'],['low','Low']
 makeSeg('leadseg', [['1','16ths'],['2','8ths'],['4','Beats']], '1', v=>{ leadMask=+v; });
 $('leaddensity').oninput=e=>{ targets.leadDen=+e.target.value/100; $('leaddensityval').textContent=e.target.value+'%'; };
 $('octave').oninput=e=>{ targets.oct=+e.target.value/100; $('octaveval').textContent=e.target.value+'%'; };
+makeSeg('bassmodeseg', [['drive','Drive'],['octave','Octave'],['offbeat','Offbeat'],['pulse','Pulse']], 'drive', v=>{ bassMode=v; });
+$('bassvar').oninput=e=>{ targets.bassVar=+e.target.value/100; $('bassvarval').textContent=e.target.value+'%'; };
+$('bassoct').oninput=e=>{ targets.bassOct=+e.target.value/100; $('bassoctval').textContent=e.target.value+'%'; };
+$('bassgate').oninput=e=>{ targets.bassGate=+e.target.value/100; $('bassgateval').textContent=e.target.value+'%'; };
 makeSeg('kickseg', [['four','Four'],['half','Half'],['offbeat','Offbeat'],['off','Off']], 'four', v=>{ kickPat=v; });
 makeSeg('clapseg', [['back','Backbeat'],['beats','Beats'],['off','Off']], 'back', v=>{ clapPat=v; });
 makeSeg('hatseg', [['offbeat','Offbeat'],['16ths','16ths'],['8ths','8ths'],['off','Off']], 'offbeat', v=>{ hatPat=v; });

@@ -258,8 +258,13 @@ function fieldAngle(x,y){
 }
 let particles=[];
 function spawnParticle(r, anywhere){
+  // Species are purely visual — shape + colour family. They change
+  // nothing about crossings, so the music is untouched.
+  const u=r();
+  const sp=u<0.4?0:u<0.66?1:u<0.86?2:3;
   return { x:r()*W, y:anywhere?r()*H:r()*H*0.3, vx:0, vy:0,
-           life: 400+r()*600, row:-1, hue:0 };
+           life: 400+r()*600, row:-1, sp, hueOff:[0,45,95,-55][sp],
+           size:0.8+r()*0.7, flash:0 };
 }
 let soloistTarget=6;
 const FIELD_STYLES={
@@ -314,7 +319,7 @@ function stepOnce(dt){
       if(depth>9*S){
         pending.push({row, speed:sp});
         if(pending.length>28) pending.shift();
-        if(p.solo){ pendingLead.push({row, speed:sp}); if(pendingLead.length>12) pendingLead.shift(); }
+        if(p.solo){ pendingLead.push({row, speed:sp, p}); if(pendingLead.length>12) pendingLead.shift(); }
         totalCrossings++;
         p.row=row;
       }
@@ -486,7 +491,14 @@ function clap(t,vel){
     const g=AC.createGain(); env(g,tt,0.20*vel,0.001,k===2?0.18:0.03);
     s.connect(f); f.connect(g); g.connect(master); s.start(tt); s.stop(tt+0.24);
   }
+  sparkFlash();
   midiDrum('clap', 39, vel, t, 0.18);
+}
+function sparkFlash(){
+  // Clap accent: the particles nearest the middle of the river spark.
+  const cx=W/2, cy=H*0.45;
+  const near=particles.map(p=>({p, d:Math.hypot(p.x-cx,p.y-cy)})).sort((a,b)=>a.d-b.d).slice(0,10);
+  for(const n of near) n.p.flash=Math.max(n.p.flash||0, 0.45);
 }
 function kick(t,vel){
   const o=AC.createOscillator(); o.type='sine';
@@ -498,11 +510,13 @@ function kick(t,vel){
   const gc=AC.createGain(); env(gc,t,0.18*vel,0.001,0.015);
   s.connect(f); f.connect(gc); gc.connect(master); s.start(t); s.stop(t+0.03);
   duck(t);
+  ripples.push({r:0,a:0.55}); if(ripples.length>5) ripples.shift();
   midiDrum('kick', 36, vel, t, 0.24);
 }
 
 /* ================= MUSIC MAPPING ================= */
 function playStep(s,t){
+  if(s===0) hueDriftT+=7; // palette drift: a few degrees a bar
   const evts=pending; pending=[];
   const leadEvts=pendingLead; pendingLead=[];
   const drumsOn=!$('mutedrums').checked;
@@ -606,6 +620,7 @@ function playStep(s,t){
       }
       const vel=Math.max(0.35,Math.min(1, pick.speed/2.6));
       lead(midi, t, vel);
+      if(pick.p) pick.p.flash=1; // reactive light: the singer flashes
     }
   }
   $('crossval').textContent=totalCrossings+' crossings';
@@ -650,6 +665,30 @@ function setPlaying(on){
 }
 document.addEventListener('visibilitychange',()=>{ if(playing && !document.hidden && AC && AC.state==='suspended') AC.resume(); });
 
+/* ================= VISUAL STATE (reactive light, current, palette) ================= */
+let ripples=[];              // kick rings, pushed by kick()
+let hueDrift=0, hueDriftT=0; // palette rotation, target advances per bar
+let tracers=[];              // streamlines that draw the field itself
+function seedTracers(){
+  tracers=[]; const r=mulberry32(seed^0x7ea5);
+  for(let i=0;i<42;i++) tracers.push({x:r()*W, y:r()*H, trail:[], life:200+r()*300});
+}
+function stepTracers(dt){
+  for(const tr of tracers){
+    if(tr.x>=W||tr.y>=H||tr.x<0||tr.y<0){ tr.x=((tr.x%W)+W)%W; tr.y=((tr.y%H)+H)%H; tr.trail=[]; }
+    const a=fieldAngle(tr.x,tr.y);
+    tr.x+=Math.cos(a)*1.5*S*flowSpeed*dt; tr.y+=Math.sin(a)*1.5*S*flowSpeed*dt;
+    let wrapped=false;
+    if(tr.x<0){tr.x+=W;wrapped=true} if(tr.x>=W){tr.x-=W;wrapped=true}
+    if(tr.y<0){tr.y+=H;wrapped=true} if(tr.y>=H){tr.y-=H;wrapped=true}
+    if(wrapped) tr.trail=[];
+    tr.trail.push({x:tr.x,y:tr.y}); if(tr.trail.length>12) tr.trail.shift();
+    tr.life-=dt;
+    if(tr.life<=0){ tr.x=rng()*W; tr.y=rng()*H; tr.trail=[]; tr.life=200+rng()*300; }
+  }
+}
+seedTracers();
+
 /* ================= RENDER + SIM LOOP ================= */
 let lastFrame=performance.now();
 function frame(now){
@@ -657,16 +696,39 @@ function frame(now){
   let dt=(now-lastFrame)/16.667; lastFrame=now;
   if(dt>6) dt=6; if(dt<0) dt=0;
   if(playing && dt>0) stepParticles(dt);
+  hueDrift += (hueDriftT-hueDrift)*0.01*Math.max(0.2,dt);
   // trails: translucent fade instead of a clear
   ctx.fillStyle='rgba(6,7,11,0.045)'; ctx.fillRect(0,0,W,H);
+  // the visible current: faint streamlines riding the same field
+  if(dt>0) stepTracers(Math.min(dt,3));
+  ctx.lineWidth=1;
+  for(const tr of tracers){
+    if(tr.trail.length<2) continue;
+    ctx.strokeStyle=`hsla(${205+hueDrift},90%,65%,0.10)`;
+    ctx.beginPath();
+    let st=false;
+    for(let i=0;i<tr.trail.length;i++){
+      const a=tr.trail[i];
+      if(i>0){ const b0=tr.trail[i-1]; if(Math.abs(a.x-b0.x)>W/2 || Math.abs(a.y-b0.y)>H/2) st=false; }
+      if(!st){ ctx.moveTo(a.x,a.y); st=true; } else ctx.lineTo(a.x,a.y);
+    }
+    ctx.stroke();
+  }
   // pitch band guides, very faint
   ctx.strokeStyle='rgba(120,200,255,0.045)'; ctx.lineWidth=1; ctx.beginPath();
   for(let y=1;y<ROWS;y++){ ctx.moveTo(0,y*BAND); ctx.lineTo(W,y*BAND); }
   ctx.stroke();
+  // kick ripples: rings rising from the bottom centre on every kick
+  for(let i=ripples.length-1;i>=0;i--){
+    const rp=ripples[i]; rp.r+=6.5*S*Math.max(0.2,dt); rp.a*=Math.pow(0.965, Math.max(0.2,dt));
+    if(rp.a<0.02 || rp.r>H*1.25){ ripples.splice(i,1); continue; }
+    ctx.strokeStyle=`hsla(${205+hueDrift},100%,70%,${rp.a*0.5})`; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.arc(W/2, H, rp.r, 0, 7); ctx.stroke();
+  }
   ctx.lineCap='round';
   for(const p of particles){
     if(!p.trail || p.trail.length<2) continue;
-    const hue=190+(p.row/(ROWS-1))*130;
+    const hue=190+(p.row/(ROWS-1))*130 + (p.hueOff||0) + hueDrift;
     const sp=Math.min(1, Math.hypot(p.vx,p.vy)/2.6);
     // ONE stroked path per particle. The first cut stroked every segment
     // separately (~3,200 strokes/frame) and starved the main thread —
@@ -682,14 +744,37 @@ function frame(now){
       if(!started){ ctx.moveTo(a.x,a.y); started=true; } else ctx.lineTo(a.x,a.y);
     }
     ctx.stroke();
-    // a head dot for every particle, so slow drifters stay visible
+    // head: the particle's species shape, oriented along its motion
+    const ang=Math.atan2(p.vy,p.vx), sz=(p.size||1);
     ctx.fillStyle=`hsla(${hue},100%,70%,${0.30+sp*0.45})`;
-    ctx.beginPath(); ctx.arc(p.x,p.y,1.4,0,7); ctx.fill();
+    if(p.sp===1){ // triangle
+      ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(ang);
+      ctx.beginPath(); ctx.moveTo(3.4*sz,0); ctx.lineTo(-2.4*sz,2.2*sz); ctx.lineTo(-2.4*sz,-2.2*sz); ctx.closePath(); ctx.fill(); ctx.restore();
+    } else if(p.sp===2){ // diamond
+      ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(ang);
+      ctx.beginPath(); ctx.moveTo(3.2*sz,0); ctx.lineTo(0,1.9*sz); ctx.lineTo(-3.2*sz,0); ctx.lineTo(0,-1.9*sz); ctx.closePath(); ctx.fill(); ctx.restore();
+    } else if(p.sp===3){ // streak: a short comet line into the head
+      ctx.strokeStyle=`hsla(${hue},100%,72%,${0.35+sp*0.5})`; ctx.lineWidth=1.6*sz;
+      ctx.beginPath(); ctx.moveTo(p.x-Math.cos(ang)*(4+sp*6)*sz, p.y-Math.sin(ang)*(4+sp*6)*sz); ctx.lineTo(p.x,p.y); ctx.stroke();
+      ctx.beginPath(); ctx.arc(p.x,p.y,1.2*sz,0,7); ctx.fill();
+    } else { // dot
+      ctx.beginPath(); ctx.arc(p.x,p.y,1.4*sz,0,7); ctx.fill();
+    }
     if(p.solo){ // soloists are drawn bright with a ring — these are the lead voice
       ctx.strokeStyle='rgba(255,255,255,0.85)'; ctx.lineWidth=1.4;
       ctx.beginPath(); ctx.arc(p.x,p.y,5.5,0,7); ctx.stroke();
       ctx.fillStyle='rgba(255,255,255,0.95)';
       ctx.beginPath(); ctx.arc(p.x,p.y,2.2,0,7); ctx.fill();
+    }
+    if(p.flash>0.03){ // reactive light: a soft glow that decays per frame
+      ctx.save(); ctx.globalCompositeOperation='lighter';
+      const R=30*S*p.flash;
+      const gr=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,R);
+      gr.addColorStop(0,`hsla(${hue},100%,75%,${0.55*p.flash})`);
+      gr.addColorStop(1,'hsla(0,0%,0%,0)');
+      ctx.fillStyle=gr; ctx.beginPath(); ctx.arc(p.x,p.y,R,0,7); ctx.fill();
+      ctx.restore();
+      p.flash*=Math.pow(0.90, Math.max(0.2,dt));
     }
   }
 }

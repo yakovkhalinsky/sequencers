@@ -106,6 +106,9 @@
       <label>Density <input id="leaddensity" type="range" min="10" max="100" value="100"><span class="val" id="leaddensityval">100%</span></label>
       <label>Octave jumps <input id="octave" type="range" min="0" max="40" value="0"><span class="val" id="octaveval">0%</span></label>
     </div>
+    <div class="row">
+      <label><input type="checkbox" id="shownotes" checked> Show note names as they play</label>
+    </div>
   </div>
 
   <div class="panel">
@@ -584,6 +587,11 @@ function playStep(s,t){
       const octP = bassMode==='octave' ? Math.max(bassOct,0.55) : bassOct;
       if(Math.random()<octP && (bassMode==='octave' || s%2===1)) m+=12;
       bass16(m,t,vel,gate);
+      // bass note names show at the bottom, but only when the note changes
+      if($('shownotes').checked && m!==lastBassLabel){
+        lastBassLabel=m;
+        noteLabels.push({x:W/2, y:H-16*S, text:noteName(m), hue:205+hueDrift, born:performance.now(), bass:true});
+      }
     }
   }
   // LEAD: band crossings, fastest first, up to 3 as a quick arp.
@@ -621,6 +629,9 @@ function playStep(s,t){
       const vel=Math.max(0.35,Math.min(1, pick.speed/2.6));
       lead(midi, t, vel);
       if(pick.p) pick.p.flash=1; // reactive light: the singer flashes
+      if(pick.p && $('shownotes').checked)
+        noteLabels.push({x:pick.p.x, y:pick.p.y, text:noteName(midi),
+          hue:190+(pick.row/(ROWS-1))*130+(pick.p.hueOff||0)+hueDrift, born:performance.now(), bass:false});
     }
   }
   $('crossval').textContent=totalCrossings+' crossings';
@@ -666,6 +677,10 @@ function setPlaying(on){
 document.addEventListener('visibilitychange',()=>{ if(playing && !document.hidden && AC && AC.state==='suspended') AC.resume(); });
 
 /* ================= VISUAL STATE (reactive light, current, palette) ================= */
+let noteLabels=[];           // floating note names where notes played
+const NOTE_NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+function noteName(m){ return NOTE_NAMES[((m%12)+12)%12] + (Math.floor(m/12)-1); }
+let lastBassLabel=-1;
 let ripples=[];              // kick rings, pushed by kick()
 let hueDrift=0, hueDriftT=0; // palette rotation, target advances per bar
 let tracers=[];              // streamlines that draw the field itself
@@ -775,6 +790,19 @@ function frame(now){
       ctx.fillStyle=gr; ctx.beginPath(); ctx.arc(p.x,p.y,R,0,7); ctx.fill();
       ctx.restore();
       p.flash*=Math.pow(0.90, Math.max(0.2,dt));
+    }
+  }
+  // floating note names: rise and fade over ~0.9s from where they played
+  if(noteLabels.length){
+    ctx.textAlign='center';
+    ctx.font=`700 ${Math.round(11+3*S)}px "Segoe UI",system-ui,sans-serif`;
+    for(let i=noteLabels.length-1;i>=0;i--){
+      const L=noteLabels[i], age=(now-L.born)/900;
+      if(age>=1){ noteLabels.splice(i,1); continue; }
+      ctx.fillStyle = L.bass
+        ? `hsla(${L.hue},90%,72%,${0.8*(1-age)})`
+        : `hsla(${L.hue},100%,82%,${1-age})`;
+      ctx.fillText(L.text, L.x, L.y - age*26*S - 10);
     }
   }
 }
@@ -915,7 +943,7 @@ $('share').onclick=e=>{
    the page restores it on load — reopening the page resumes the play
    you left. A #state= link (Copy link) overrides the local save. */
 const SAVE_SLIDERS=['flow','count','turb','solos','leaddensity','octave','bassvar','bassoct','bassgate','kickden','clapden','hatden','swing','burst','tempo'];
-const SAVE_CHECKS=['mutelead','mutebass','mutedrums'];
+const SAVE_CHECKS=['mutelead','mutebass','mutedrums','shownotes'];
 function collectSettings(){
   const s={seed, segs:{...segVals}, sliders:{}, checks:{}, frozen};
   for(const id of SAVE_SLIDERS){ const el=$(id); if(el) s.sliders[id]=el.value; }

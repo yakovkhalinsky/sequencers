@@ -543,8 +543,10 @@ function playStep(s,t){
       if(s%2===0){ hatHit=true; hatOpen=(s%4===2); hatVel=(s%4===2)?0.9:0.55; }
     }
     if(hatHit && Math.random()<hatDen) hat(tS, hatOpen, hatVel*hum());
-    // burst extras: a rush of crossings throws in an extra open hat
-    if(burstAmt>0 && evts.length>=4 && s%2===0 && s%4!==0 && Math.random()<burstAmt*Math.min(1,evts.length/10) && Math.random()<hatDen)
+    // burst extras: a rush of crossings throws in an extra open hat.
+    // Hats Off means OFF — this path originally ignored the pattern and
+    // kept playing hats after the user switched them off.
+    if(hatPat!=='off' && burstAmt>0 && evts.length>=4 && s%2===0 && s%4!==0 && Math.random()<burstAmt*Math.min(1,evts.length/10) && Math.random()<hatDen)
       hat(tS, true, 0.6*hum());
   }
   // BASS: centroid of the low half of the stream, snapped to root/fifth —

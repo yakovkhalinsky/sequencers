@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
 <title>Flow Field — particles that play techno</title>
 <style>
   :root{
@@ -144,15 +145,36 @@
     <h2>Drums</h2>
     <div class="row" style="margin-top:0">
       <label>Kick <span class="seg" id="kickseg"></span></label>
+      <label><span class="seg" id="kickmodeseg"></span></label>
       <label><input id="kickden" type="range" min="0" max="100" value="100"><span class="val" id="kickdenval">100%</span></label>
+    </div>
+    <div class="row euclidrow" id="kickeuc" style="display:none;margin-top:6px">
+      <label>Pulses <input id="kickpulses" type="range" min="0" max="16" value="4"><span class="val" id="kickpulsesval">4</span></label>
+      <label>Steps <input id="kicksteps" type="range" min="2" max="16" value="16"><span class="val" id="kickstepsval">16</span></label>
+      <label>Rotate <input id="kickrot" type="range" min="0" max="15" value="0"><span class="val" id="kickrotval">0</span></label>
+      <span class="val" id="kickkval" title="live pulse count — set by the river's density">k=4</span>
     </div>
     <div class="row">
       <label>Snare <span class="seg" id="clapseg"></span></label>
+      <label><span class="seg" id="clapmodeseg"></span></label>
       <label><input id="clapden" type="range" min="0" max="100" value="100"><span class="val" id="clapdenval">100%</span></label>
+    </div>
+    <div class="row euclidrow" id="clapeuc" style="display:none;margin-top:6px">
+      <label>Pulses <input id="clappulses" type="range" min="0" max="16" value="2"><span class="val" id="clappulsesval">2</span></label>
+      <label>Steps <input id="clapsteps" type="range" min="2" max="16" value="16"><span class="val" id="clapstepsval">16</span></label>
+      <label>Rotate <input id="claprot" type="range" min="0" max="15" value="4"><span class="val" id="claprotval">4</span></label>
+      <span class="val" id="clapkval" title="live pulse count — set by the river's density">k=2</span>
     </div>
     <div class="row">
       <label>Hats <span class="seg" id="hatseg"></span></label>
+      <label><span class="seg" id="hatmodeseg"></span></label>
       <label><input id="hatden" type="range" min="0" max="100" value="100"><span class="val" id="hatdenval">100%</span></label>
+    </div>
+    <div class="row euclidrow" id="hateuc" style="display:none;margin-top:6px">
+      <label>Pulses <input id="hatpulses" type="range" min="0" max="16" value="5"><span class="val" id="hatpulsesval">5</span></label>
+      <label>Steps <input id="hatsteps" type="range" min="2" max="16" value="16"><span class="val" id="hatstepsval">16</span></label>
+      <label>Rotate <input id="hatrot" type="range" min="0" max="15" value="0"><span class="val" id="hatrotval">0</span></label>
+      <span class="val" id="hatkval" title="live pulse count — set by the river's density">k=5</span>
     </div>
     <div class="row">
       <label>Swing <input id="swing" type="range" min="0" max="40" value="0"><span class="val" id="swingval">0%</span></label>
@@ -191,7 +213,10 @@
   <p class="note">Particles stream through a seeded flow field. The canvas is divided into 18 pitch bands.
   Six ringed <b>soloist</b> particles sing the lead — when one crosses into a new band, that pitch can fire: one note at a time, each new note chokes the last so the melody stays a single line. The <b>Melody</b> panel decides which crossing sings, where, and how often.<br>
   The low half of the stream drives the bass; bursts of crossings add hat and snare accents
-  over the four-on-the-floor backbone. Drag on the canvas to stir the current; click to splash new particles in.</p>
+  over the four-on-the-floor backbone. Switch any drum part to <b>Euclid</b> in the Drums panel
+  and its rhythm becomes a Euclidean pattern — Pulses, Steps and Rotate are yours, and the
+  river's density sets how many pulses land each bar (the live <b>k</b> shows what it picked).
+  Drag on the canvas to stir the current; click to splash new particles in.</p>
 </div>
 
 <script>
@@ -219,6 +244,19 @@ let stepCount=0; const rowCooldown=new Array(ROWS).fill(-9);
 let melodyMode='free', leadRange=[0,ROWS-1], leadMask=1, leadDensity=1, octChance=0, lastLeadRow=null;
 let kickPat='four', clapPat='back', hatPat='offbeat';
 let kickDen=1, clapDen=1, hatDen=1, swingAmt=0, burstAmt=0.6;
+/* EUCLIDEAN DRUMS: per-part opt-in mode. Pulses/Steps/Rotate are the
+   knobs; the river's density sets the live pulse count k each bar, so
+   the rhythm's identity changes as the river thickens. Pattern mode
+   (the default) is untouched. Defaults are chosen so Euclidean with a
+   full river reproduces the backbone: kick E(4,16) = four-on-the-floor,
+   snare E(2,16) rotated 4 = backbeat, hats E(5,16) = clave-ish. */
+let euclidMode={kick:false, clap:false, hat:false};
+let euclidPulses={kick:4, clap:2, hat:5};
+let euclidSteps={kick:16, clap:16, hat:16};
+let euclidRot={kick:0, clap:4, hat:0};
+let euclidK={kick:4, clap:2, hat:5};       // live k, density-driven
+let euclidPat={kick:null, clap:null, hat:null};
+let densitySmooth=6;                        // smoothed crossings/step
 let bassMode='drive', bassVar=0.35, bassOct=0.25, bassGate=1, bassColourPc=-1;
 /* Slider smoothing: handlers set TARGETS and tick() eases the live
    values toward them, so a drag becomes one glide instead of dozens of
@@ -559,11 +597,91 @@ function kick(t,vel){
   midiDrum('kick', 36, vel, t, 0.24);
 }
 
+/* ================= EUCLIDEAN DRUMS =================
+   Bjorklund distribution: k hits spread as evenly as possible over n
+   steps. Every (k,n) is a real-world rhythm family (E(3,8) tresillo,
+   E(5,16) clave), so no setting sounds wrong. This is the classic
+   Bjorklund construction from Toussaint's paper, canonicalised to
+   start on a hit — so rotation 0 gives the recognisable pattern and
+   the Rotate knob moves the accent from there. */
+function euclidPattern(k, n){
+  k=Math.max(0, Math.min(n, Math.round(k))); n=Math.max(1, Math.round(n));
+  if(k===0) return new Array(n).fill(0);
+  if(k>=n) return new Array(n).fill(1);
+  let divisor=n-k, level=0;
+  const counts=[], remainders=[k];
+  while(true){
+    counts.push(Math.floor(divisor/remainders[level]));
+    remainders.push(divisor%remainders[level]);
+    divisor=remainders[level]; level++;
+    if(remainders[level]<=1) break;
+  }
+  counts.push(divisor);
+  const pat=[];
+  (function build(l){
+    if(l===-1){ pat.push(0); }
+    else if(l===-2){ pat.push(1); }
+    else{
+      for(let i=0;i<counts[l];i++) build(l-1);
+      if(remainders[l]!==0) build(l-2);
+    }
+  })(level);
+  const first=pat.indexOf(1);
+  if(first>0){ const head=pat.splice(0,first); pat.push(...head); }
+  return pat;
+}
+/* Density 0..1 from the smoothed crossing count. Measured ~20
+   crossings/step at the default 200 particles, ~5 at 40 and ~28 at
+   320 — so a divisor of 30 puts a healthy river at ~⅔, with room for
+   the count to fall (thin river → sparse rhythm) and rise (a rush →
+   the full pulse count). */
+function density01(){ return Math.max(0, Math.min(1, densitySmooth/30)); }
+function recomputeEuclid(part){
+  const pulses=euclidPulses[part], n=euclidSteps[part];
+  let k = pulses===0 ? 0 : Math.max(1, Math.round(pulses*density01()));
+  k=Math.min(k, n);
+  euclidK[part]=k;
+  euclidPat[part]=euclidPattern(k, n);
+  const kv=$(part==='clap'?'clapkval':part+'kval');
+  if(kv) kv.textContent='k='+k+' / '+n;
+}
+function recomputeEuclidAll(){
+  for(const part of ['kick','clap','hat']) if(euclidMode[part]) recomputeEuclid(part);
+}
+function euclidHit(part, s){
+  const n=euclidSteps[part], pat=euclidPat[part];
+  if(!pat) return false;
+  const idx=(((s % n) - euclidRot[part]) % n + n) % n;
+  return pat[idx]===1;
+}
+/* Debug/measurement handle (read-only): hit steps per part, live k and
+   density, and the k history per bar. Used by verification; harmless
+   in normal use. */
+window.__ff={
+  hits:{kick:[], clap:[], hat:[]},
+  kLog:[],
+  euclid:()=>({k:{...euclidK}, pulses:{...euclidPulses}, steps:{...euclidSteps}, rot:{...euclidRot},
+    pat:{kick:euclidPat.kick&&[...euclidPat.kick], clap:euclidPat.clap&&[...euclidPat.clap], hat:euclidPat.hat&&[...euclidPat.hat]},
+    density:+densitySmooth.toFixed(2), dens01:+density01().toFixed(2), mode:{...euclidMode}}),
+};
+function recordHit(part, abs){
+  const h=window.__ff.hits[part]; h.push(abs); if(h.length>512) h.splice(0, h.length-512);
+}
+
 /* ================= MUSIC MAPPING ================= */
 function playStep(s,t){
   if(s===0) hueDriftT+=7; // palette drift: a few degrees a bar
   const evts=pending; pending=[];
   const leadEvts=pendingLead; pendingLead=[];
+  // Density is the crossing count drained this step, smoothed. At each
+  // bar line the Euclidean parts re-pick k from it, so the rhythm's
+  // identity follows the river bar by bar instead of jittering per step.
+  densitySmooth = densitySmooth*0.9 + evts.length*0.1;
+  if(s===0){
+    recomputeEuclidAll();
+    window.__ff.kLog.push({bar, k:{...euclidK}, density:+densitySmooth.toFixed(2)});
+    if(window.__ff.kLog.length>64) window.__ff.kLog.shift();
+  }
   const drumsOn=!$('mutedrums').checked;
   if(drumsOn){
     // Swing delays odd 16ths; densities gate each part's hits; burst
@@ -571,12 +689,17 @@ function playStep(s,t){
     // are humanised ±15% so the backbone doesn't feel pasted on.
     const tS = (s%2===1) ? t + swingAmt*stepDur() : t;
     const hum = ()=>0.85+Math.random()*0.3;
-    const kickHit = kickPat==='four' ? s%4===0 : kickPat==='half' ? (s===0||s===8) : kickPat==='offbeat' ? (s===4||s===12) : false;
-    if(kickHit && Math.random()<kickDen) kick(t, hum());
-    const clapHit = clapPat==='back' ? (s===4||s===12) : clapPat==='beats' ? s%4===0 : false;
-    if(clapHit && Math.random()<clapDen) snare(tS, (evts.length>=6?1:0.75)*hum());
+    const kickHit = euclidMode.kick ? euclidHit('kick', s)
+      : kickPat==='four' ? s%4===0 : kickPat==='half' ? (s===0||s===8) : kickPat==='offbeat' ? (s===4||s===12) : false;
+    if(kickHit && Math.random()<kickDen){ kick(t, hum()); recordHit('kick', bar*16+s); }
+    const clapHit = euclidMode.clap ? euclidHit('clap', s)
+      : clapPat==='back' ? (s===4||s===12) : clapPat==='beats' ? s%4===0 : false;
+    if(clapHit && Math.random()<clapDen){ snare(tS, (evts.length>=6?1:0.75)*hum()); recordHit('clap', bar*16+s); }
     let hatHit=false, hatOpen=false, hatVel=0.6;
-    if(hatPat==='offbeat'){
+    if(euclidMode.hat){
+      hatHit=euclidHit('hat', s);
+      hatOpen=(s%4===2); hatVel=hatOpen?0.9:0.55;
+    } else if(hatPat==='offbeat'){
       if(s%4===2){ hatHit=true; hatOpen=true; hatVel=0.9; }
       else if(s%2===1 && evts.length>=2){ hatHit=true; hatVel=0.55; }
     } else if(hatPat==='16ths'){
@@ -584,11 +707,13 @@ function playStep(s,t){
     } else if(hatPat==='8ths'){
       if(s%2===0){ hatHit=true; hatOpen=(s%4===2); hatVel=(s%4===2)?0.9:0.55; }
     }
-    if(hatHit && Math.random()<hatDen) hat(tS, hatOpen, hatVel*hum());
+    if(hatHit && Math.random()<hatDen){ hat(tS, hatOpen, hatVel*hum()); recordHit('hat', bar*16+s); }
     // burst extras: a rush of crossings throws in an extra open hat.
     // Hats Off means OFF — this path originally ignored the pattern and
-    // kept playing hats after the user switched them off.
-    if(hatPat!=='off' && burstAmt>0 && evts.length>=4 && s%2===0 && s%4!==0 && Math.random()<burstAmt*Math.min(1,evts.length/10) && Math.random()<hatDen)
+    // kept playing hats after the user switched them off. Euclid hats
+    // are also excluded: the Euclidean pattern IS the hat pattern, and
+    // extras would muddy it.
+    if(!euclidMode.hat && hatPat!=='off' && burstAmt>0 && evts.length>=4 && s%2===0 && s%4!==0 && Math.random()<burstAmt*Math.min(1,evts.length/10) && Math.random()<hatDen)
       hat(tS, true, 0.6*hum());
   }
   // BASS: centroid of the low half of the stream, snapped to root/fifth —
@@ -1094,6 +1219,38 @@ $('bassgate').oninput=e=>{ targets.bassGate=+e.target.value/100; $('bassgateval'
 makeSeg('kickseg', [['four','Four'],['half','Half'],['offbeat','Offbeat'],['off','Off']], 'four', v=>{ kickPat=v; });
 makeSeg('clapseg', [['back','Backbeat'],['beats','Beats'],['off','Off']], 'back', v=>{ clapPat=v; });
 makeSeg('hatseg', [['offbeat','Offbeat'],['16ths','16ths'],['8ths','8ths'],['off','Off']], 'offbeat', v=>{ hatPat=v; });
+/* Euclidean mode toggles: one per part. Switching on reveals the
+   part's Pulses/Steps/Rotate row and computes its first pattern from
+   the river's current density. */
+function euclidModeSeg(part){
+  return v=>{
+    euclidMode[part]=(v==='euclid');
+    $(part==='clap'?'clapeuc':part+'euc').style.display=euclidMode[part]?'':'none';
+    if(euclidMode[part]) recomputeEuclid(part);
+  };
+}
+makeSeg('kickmodeseg', [['pattern','Pattern'],['euclid','Euclid']], 'pattern', euclidModeSeg('kick'));
+makeSeg('clapmodeseg', [['pattern','Pattern'],['euclid','Euclid']], 'pattern', euclidModeSeg('clap'));
+makeSeg('hatmodeseg', [['pattern','Pattern'],['euclid','Euclid']], 'pattern', euclidModeSeg('hat'));
+function euclidSlider(id, part, key, labelId){
+  $(id).oninput=e=>{
+    const v=+e.target.value;
+    if(key==='pulses') euclidPulses[part]=v;
+    else if(key==='steps') euclidSteps[part]=v;
+    else euclidRot[part]=v;
+    $(labelId).textContent=v;
+    if(euclidMode[part]) recomputeEuclid(part);
+  };
+}
+euclidSlider('kickpulses','kick','pulses','kickpulsesval');
+euclidSlider('kicksteps','kick','steps','kickstepsval');
+euclidSlider('kickrot','kick','rot','kickrotval');
+euclidSlider('clappulses','clap','pulses','clappulsesval');
+euclidSlider('clapsteps','clap','steps','clapstepsval');
+euclidSlider('claprot','clap','rot','claprotval');
+euclidSlider('hatpulses','hat','pulses','hatpulsesval');
+euclidSlider('hatsteps','hat','steps','hatstepsval');
+euclidSlider('hatrot','hat','rot','hatrotval');
 $('kickden').oninput=e=>{ targets.kickDen=+e.target.value/100; $('kickdenval').textContent=e.target.value+'%'; };
 $('clapden').oninput=e=>{ targets.clapDen=+e.target.value/100; $('clapdenval').textContent=e.target.value+'%'; };
 $('hatden').oninput=e=>{ targets.hatDen=+e.target.value/100; $('hatdenval').textContent=e.target.value+'%'; };
@@ -1123,7 +1280,8 @@ $('share').onclick=e=>{
    Every change autosaves (seed + all settings) to localStorage, and
    the page restores it on load — reopening the page resumes the play
    you left. A #state= link (Copy link) overrides the local save. */
-const SAVE_SLIDERS=['flow','count','turb','solos','leaddensity','octave','bassvar','bassoct','bassgate','kickden','clapden','hatden','swing','burst','tempo','scenebright'];
+const SAVE_SLIDERS=['flow','count','turb','solos','leaddensity','octave','bassvar','bassoct','bassgate','kickden','clapden','hatden','swing','burst','tempo','scenebright',
+  'kickpulses','kicksteps','kickrot','clappulses','clapsteps','claprot','hatpulses','hatsteps','hatrot'];
 const SAVE_CHECKS=['mutelead','mutebass','mutedrums','shownotes'];
 function collectSettings(){
   const s={seed, segs:{...segVals}, sliders:{}, checks:{}, frozen};

@@ -147,7 +147,7 @@
       <label><input id="kickden" type="range" min="0" max="100" value="100"><span class="val" id="kickdenval">100%</span></label>
     </div>
     <div class="row">
-      <label>Clap <span class="seg" id="clapseg"></span></label>
+      <label>Snare <span class="seg" id="clapseg"></span></label>
       <label><input id="clapden" type="range" min="0" max="100" value="100"><span class="val" id="clapdenval">100%</span></label>
     </div>
     <div class="row">
@@ -184,13 +184,13 @@
       <select id="midiselect" disabled><option value="">— no output —</option></select>
       <span id="midistatus" style="font-size:13px;color:var(--dim)"></span>
     </div>
-    <p class="note" style="margin:6px 0 0">MIDI: lead ch 1 · bass ch 2 · drums split by part — kick ch 10, clap ch 11, hats ch 12 — plus the full kit together on ch 13 (notes: kick 36, clap 39, hats 42/46).
+    <p class="note" style="margin:6px 0 0">MIDI: lead ch 1 · bass ch 2 · drums split by part — kick ch 10, snare ch 11, hats ch 12 — plus the full kit together on ch 13 (notes: kick 36, snare 38, hats 42/46).
     Recording captures the live mix — press Record, let it flow, stop to save the file.</p>
   </div>
 
   <p class="note">Particles stream through a seeded flow field. The canvas is divided into 18 pitch bands.
   Six ringed <b>soloist</b> particles sing the lead — when one crosses into a new band, that pitch can fire: one note at a time, each new note chokes the last so the melody stays a single line. The <b>Melody</b> panel decides which crossing sings, where, and how often.<br>
-  The low half of the stream drives the bass; bursts of crossings add hat and clap accents
+  The low half of the stream drives the bass; bursts of crossings add hat and snare accents
   over the four-on-the-floor backbone. Drag on the canvas to stir the current; click to splash new particles in.</p>
 </div>
 
@@ -408,7 +408,7 @@ function midiNote(ch,note,vel,t,dur){
   setTimeout(()=>midiSend([0x80+ch,note,0]),delay+dur*1000);
 }
 function midiAllOff(){ for(const ch of [0,1,9,10,11,12]) midiSend([0xB0+ch,123,0]); }
-/* Drums: each part gets its OWN channel (kick 10, clap 11, hats 12) and
+/* Drums: each part gets its OWN channel (kick 10, snare 11, hats 12) and
    every hit is duplicated onto the combined kit channel (13), so a DAW
    can take parts separately, the whole kit on one track, or both. */
 const DRUM_CH={ kick:9, clap:10, hat:11, kit:12 };
@@ -502,18 +502,28 @@ function hat(t,open,vel){
   s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t+(open?0.34:0.08));
   midiDrum('hat', open?46:42, vel, t, open?0.28:0.05);
 }
-function clap(t,vel){
-  for(let k=0;k<3;k++){
-    const s=noiseSrc(), tt=t+k*0.012;
-    const f=AC.createBiquadFilter(); f.type='bandpass'; f.frequency.value=1500; f.Q.value=1.6;
-    const g=AC.createGain(); env(g,tt,0.20*vel,0.001,k===2?0.18:0.03);
-    s.connect(f); f.connect(g); g.connect(master); s.start(tt); s.stop(tt+0.24);
-  }
+function snare(t,vel){
+  // Was a clap: three narrow bandpass bursts peaking at 0.20 total —
+  // ~15 dB under the kick once the Q=1.6 filter had eaten the noise,
+  // so it vanished under the bass. Yakov asked for a snare instead:
+  // a wide noise body plus a low thump, at a level that cuts through.
+  const s=noiseSrc();
+  const bp=AC.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=1800; bp.Q.value=0.7;
+  const gn=AC.createGain(); env(gn,t,0.50*vel,0.001,0.13);
+  s.connect(bp); bp.connect(gn); gn.connect(master);
+  const hp=AC.createBiquadFilter(); hp.type='highpass'; hp.frequency.value=1400;
+  const gh=AC.createGain(); env(gh,t,0.22*vel,0.001,0.09);
+  s.connect(hp); hp.connect(gh); gh.connect(master);
+  s.start(t); s.stop(t+0.2);
+  const o=AC.createOscillator(); o.type='triangle';
+  o.frequency.setValueAtTime(190,t); o.frequency.exponentialRampToValueAtTime(150,t+0.08);
+  const go=AC.createGain(); env(go,t,0.42*vel,0.001,0.085);
+  o.connect(go); go.connect(master); o.start(t); o.stop(t+0.12);
   sparkFlash();
-  midiDrum('clap', 39, vel, t, 0.18);
+  midiDrum('clap', 38, vel, t, 0.16);
 }
 function sparkFlash(){
-  // Clap accent: the particles nearest the middle of the river spark.
+  // Snare accent: the particles nearest the middle of the river spark.
   const cx=W/2, cy=H*0.45;
   const near=particles.map(p=>({p, d:Math.hypot(p.x-cx,p.y-cy)})).sort((a,b)=>a.d-b.d).slice(0,10);
   for(const n of near) n.p.flash=Math.max(n.p.flash||0, 0.45);
@@ -548,7 +558,7 @@ function playStep(s,t){
     const kickHit = kickPat==='four' ? s%4===0 : kickPat==='half' ? (s===0||s===8) : kickPat==='offbeat' ? (s===4||s===12) : false;
     if(kickHit && Math.random()<kickDen) kick(t, hum());
     const clapHit = clapPat==='back' ? (s===4||s===12) : clapPat==='beats' ? s%4===0 : false;
-    if(clapHit && Math.random()<clapDen) clap(tS, (evts.length>=6?1:0.75)*hum());
+    if(clapHit && Math.random()<clapDen) snare(tS, (evts.length>=6?1:0.75)*hum());
     let hatHit=false, hatOpen=false, hatVel=0.6;
     if(hatPat==='offbeat'){
       if(s%4===2){ hatHit=true; hatOpen=true; hatVel=0.9; }

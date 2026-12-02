@@ -72,7 +72,7 @@
   </div>
   <div class="row">
     <button id="png" class="small">Save PNG</button>
-    <button id="share" class="small">Copy seed link</button>
+    <button id="share" class="small">Copy link</button>
   </div>
   <div class="seedline">seed <b id="seedval">—</b> · bar <span id="barval">0</span> · <span id="crossval">0 crossings</span></div>
 
@@ -145,7 +145,7 @@
   <div class="panel">
     <h2>Sound</h2>
     <div class="row" style="margin-top:0">
-      <label>Tempo <input id="tempo" type="range" min="70" max="140" value="122"><span class="val" id="tempoval">122</span></label>
+      <label>Tempo <input id="tempo" type="range" min="70" max="180" value="122"><span class="val" id="tempoval">122</span></label>
       <label>Root <span class="seg" id="rootseg"></span></label>
     </div>
     <div class="row mutes">
@@ -819,8 +819,9 @@ $('dice').onclick=()=>{
   bar=0; $('barval').textContent=0;
   $('seedval').textContent=seed; history.replaceState(null,'','?seed='+seed);
   ctx.fillStyle='#06070b'; ctx.fillRect(0,0,W,H);
+  queueSave();
 };
-$('freeze').onclick=e=>{frozen=!frozen; e.target.classList.toggle('on',frozen); e.target.textContent=frozen?'Field frozen':'Freeze field'};
+$('freeze').onclick=e=>{frozen=!frozen; e.target.classList.toggle('on',frozen); e.target.textContent=frozen?'Field frozen':'Freeze field'; queueSave();};
 let tempoTimer=null;
 function applyTempo(v){
   if(playing){
@@ -843,18 +844,26 @@ $('tempo').oninput=e=>{
    might be touched mid-play: opening a native dropdown blocks the page's
    JS while it's open (Chrome/Windows), which starves the audio scheduler
    no matter how much lookahead it has. Buttons never block. */
+const segVals={}, segFns={};
 function makeSeg(id, items, initial, fn){
   const host=$(id);
+  segVals[id]=initial; segFns[id]=fn;
   for(const [val,label] of items){
     const b=document.createElement('button');
     b.textContent=label; b.dataset.val=val;
     if(val===initial) b.classList.add('on');
     b.onclick=()=>{
       for(const x of host.children) x.classList.remove('on');
-      b.classList.add('on'); fn(val);
+      b.classList.add('on'); segVals[id]=val; fn(val); queueSave();
     };
     host.appendChild(b);
   }
+}
+function setSeg(id, val){
+  const host=$(id); if(!host || !segFns[id]) return;
+  val=String(val);
+  for(const x of host.children) x.classList.toggle('on', x.dataset.val===val);
+  segVals[id]=val; segFns[id](val);
 }
 makeSeg('styleseg', [['river','River'],['eddies','Eddies'],['drift','Drift'],['storm','Storm']], 'river',
   v=>{ fieldStyle=FIELD_STYLES[v]||FIELD_STYLES.river; });
@@ -895,9 +904,54 @@ $('fsbtn').onclick=()=>{
   else document.documentElement.requestFullscreen().catch(()=>{});
 };
 $('share').onclick=e=>{
-  const url=location.origin+location.pathname+'?seed='+seed;
-  (navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>{e.target.textContent='Copied ✓'; setTimeout(()=>e.target.textContent='Copy seed link',1500)}).catch(()=>{prompt('Copy this link:',url)});
+  // The link now carries the full state — seed + every setting — so a
+  // saved play can be resumed exactly, on any machine.
+  const url=location.origin+location.pathname+'?seed='+seed+'#state='+btoa(JSON.stringify(collectSettings()));
+  (navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>{e.target.textContent='Copied ✓'; setTimeout(()=>e.target.textContent='Copy link',1500)}).catch(()=>{prompt('Copy this link:',url)});
 };
+
+/* ================= SAVE / RESUME =================
+   Every change autosaves (seed + all settings) to localStorage, and
+   the page restores it on load — reopening the page resumes the play
+   you left. A #state= link (Copy link) overrides the local save. */
+const SAVE_SLIDERS=['flow','count','turb','solos','leaddensity','octave','bassvar','bassoct','bassgate','kickden','clapden','hatden','swing','burst','tempo'];
+const SAVE_CHECKS=['mutelead','mutebass','mutedrums'];
+function collectSettings(){
+  const s={seed, segs:{...segVals}, sliders:{}, checks:{}, frozen};
+  for(const id of SAVE_SLIDERS){ const el=$(id); if(el) s.sliders[id]=el.value; }
+  for(const id of SAVE_CHECKS){ const el=$(id); if(el) s.checks[id]=el.checked; }
+  return s;
+}
+let saveTimer=null;
+function queueSave(){
+  clearTimeout(saveTimer);
+  saveTimer=setTimeout(()=>{
+    try{ localStorage.setItem('flowfield-save-v1', JSON.stringify(collectSettings())); }catch(e){}
+  }, 400);
+}
+document.addEventListener('input', queueSave);
+document.addEventListener('change', queueSave);
+function applySettings(s){
+  if(!s) return;
+  if(s.seed && s.seed!==seed){
+    seed=s.seed; rng=mulberry32(seed^0x9e3779b9);
+    seedField(); seedParticles(); seedTracers(); pending=[]; pendingLead=[]; totalCrossings=0;
+    bar=0; $('barval').textContent=0; $('crossval').textContent='0 crossings';
+    $('seedval').textContent=seed;
+    ctx.fillStyle='#06070b'; ctx.fillRect(0,0,W,H);
+  }
+  history.replaceState(null,'','?seed='+seed);
+  if(s.segs) for(const id in s.segs) setSeg(id, s.segs[id]);
+  if(s.sliders) for(const id in s.sliders){ const el=$(id); if(el){ el.value=s.sliders[id]; el.dispatchEvent(new Event('input')); } }
+  if(s.checks) for(const id in s.checks){ const el=$(id); if(el) el.checked=!!s.checks[id]; }
+  if(typeof s.frozen==='boolean' && s.frozen!==frozen) $('freeze').click();
+}
+(function restore(){
+  let s=null;
+  try{ if(location.hash.startsWith('#state=')) s=JSON.parse(atob(location.hash.slice(7))); }catch(e){}
+  if(!s){ try{ s=JSON.parse(localStorage.getItem('flowfield-save-v1')||'null'); }catch(e){} }
+  if(s) applySettings(s);
+})();
 
 /* ================= RECORDING ================= */
 let recorder=null, recChunks=[], recTimer=null, recSecs=0;

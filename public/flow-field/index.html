@@ -185,7 +185,7 @@
       <span id="midistatus" style="font-size:13px;color:var(--dim)"></span>
     </div>
     <p class="note" style="margin:6px 0 0">MIDI: lead ch 1 · bass ch 2 · drums split by part — kick ch 10, snare ch 11, hats ch 12 — plus the full kit together on ch 13 (notes: kick 36, snare 38, hats 42/46).
-    Recording captures the live mix — press Record, let it flow, stop to save the file.</p>
+    While MIDI is enabled the browser's own sound is muted — the music comes from your gear, not the laptop. Recording still captures the mix — press Record, let it flow, stop to save the file.</p>
   </div>
 
   <p class="note">Particles stream through a seeded flow field. The canvas is divided into 18 pitch bands.
@@ -377,12 +377,22 @@ function stepOnce(dt){
 }
 
 /* ================= AUDIO (same voices as Neon Garden) ================= */
-let AC=null, master, leadBus, bassBus, delaySend, delayNode, recDest=null;
+let AC=null, master, leadBus, bassBus, delaySend, delayNode, recDest=null, masterComp=null;
 function stepDur(){ return 60/tempo/4; }
+/* When MIDI out is live, the browser goes silent: the comp's feed to
+   the speakers is cut (the recording tap stays connected, so Record
+   still captures the mix). Driving a rack from the MIDI while the
+   browser synth doubles every note is never what you want. */
+function applyOutputRoute(){
+  if(!AC || !masterComp) return;
+  try{ masterComp.disconnect(AC.destination); }catch(e){}
+  if(!midiOut) masterComp.connect(AC.destination);
+}
 function audio(){
   if(AC) return AC;
   AC=new (window.AudioContext||window.webkitAudioContext)();
   const comp=AC.createDynamicsCompressor(); comp.threshold.value=-14; comp.ratio.value=6;
+  masterComp=comp;
   master=AC.createGain(); master.gain.value=0.9;
   master.connect(comp); comp.connect(AC.destination);
   recDest=AC.createMediaStreamDestination(); comp.connect(recDest);
@@ -394,6 +404,7 @@ function audio(){
   delaySend=AC.createGain(); delaySend.gain.value=1;
   delaySend.connect(delayNode); delayNode.connect(fb); fb.connect(delayNode);
   delayNode.connect(wet); wet.connect(master);
+  applyOutputRoute();
   return AC;
 }
 function env(g,t,peak,a,d){g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(peak,t+a);g.gain.exponentialRampToValueAtTime(0.0008,t+a+d)}
@@ -1188,17 +1199,19 @@ $('midienable').onclick=async()=>{
     const fill=()=>{
       const sel=$('midiselect'); sel.innerHTML='';
       const outs=[...access.outputs.values()];
-      if(!outs.length){ sel.innerHTML='<option value="">— no outputs found —</option>'; sel.disabled=true; midiOut=null; $('midistatus').textContent='no MIDI outputs connected'; return; }
+      if(!outs.length){ sel.innerHTML='<option value="">— no outputs found —</option>'; sel.disabled=true; midiOut=null; applyOutputRoute(); $('midistatus').textContent='no MIDI outputs connected'; return; }
       for(const o of outs){ const op=document.createElement('option'); op.value=o.id; op.textContent=o.name||o.id; sel.appendChild(op); }
       sel.disabled=false;
       midiOut=outs[0]; sel.value=outs[0].id;
-      $('midistatus').textContent='sending to '+(outs[0].name||outs[0].id);
+      applyOutputRoute();
+      $('midistatus').textContent='sending to '+(outs[0].name||outs[0].id)+' · browser sound muted';
     };
     fill();
     access.onstatechange=fill;
     $('midiselect').onchange=e=>{
       midiOut=[...access.outputs.values()].find(o=>o.id===e.target.value)||null;
-      $('midistatus').textContent=midiOut?('sending to '+(midiOut.name||midiOut.id)):'';
+      applyOutputRoute();
+      $('midistatus').textContent=midiOut?('sending to '+(midiOut.name||midiOut.id)+' · browser sound muted'):'';
       midiAllOff();
     };
     $('midienable').textContent='MIDI enabled ✓';

@@ -500,6 +500,10 @@ function hat(t,open,vel){
   const f=AC.createBiquadFilter(); f.type='highpass'; f.frequency.value=7800;
   const g=AC.createGain(); env(g,t,0.13*vel,0.001,open?0.28:0.045);
   s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t+(open?0.34:0.08));
+  // hats twinkle: a few short-lived sparkles per hit (more for open)
+  for(let i=0;i<(open?4:3);i++)
+    hatSparks.push({x:Math.random()*W, y:Math.random()*H*0.75, a:0.85, open});
+  if(hatSparks.length>40) hatSparks.splice(0, hatSparks.length-40);
   midiDrum('hat', open?46:42, vel, t, open?0.28:0.05);
 }
 function snare(t,vel){
@@ -519,6 +523,7 @@ function snare(t,vel){
   o.frequency.setValueAtTime(190,t); o.frequency.exponentialRampToValueAtTime(150,t+0.08);
   const go=AC.createGain(); env(go,t,0.42*vel,0.001,0.085);
   o.connect(go); go.connect(master); o.start(t); o.stop(t+0.12);
+  snareRings.push({r:0,a:0.9}); if(snareRings.length>4) snareRings.shift();
   sparkFlash();
   midiDrum('clap', 38, vel, t, 0.16);
 }
@@ -711,6 +716,8 @@ const NOTE_NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 function noteName(m){ return NOTE_NAMES[((m%12)+12)%12] + (Math.floor(m/12)-1); }
 let lastBassLabel=-1;
 let ripples=[];              // kick rings, pushed by kick()
+let snareRings=[];           // snare shockwaves (diamonds), pushed by snare()
+let hatSparks=[];            // hat twinkles, pushed by hat()
 let hueDrift=0, hueDriftT=0; // palette rotation, target advances per bar
 let tracers=[];              // streamlines that draw the field itself
 function seedTracers(){
@@ -838,6 +845,28 @@ function drawScene(dt){
     bctx.strokeStyle=`hsla(${205+hueDrift},100%,74%,${rp.a*0.85})`; bctx.lineWidth=2.6;
     bctx.beginPath(); bctx.arc(BW/2, BH/2, rp.r*k, 0, 7); bctx.stroke();
   }
+  // snare: an expanding DIAMOND from the centre — a different shape
+  // and a warm colour, so it never reads as a second kick ring
+  for(let i=snareRings.length-1;i>=0;i--){
+    const sr=snareRings[i]; sr.r+=11*S*Math.max(0.2,dt); sr.a*=Math.pow(0.965, Math.max(0.2,dt));
+    if(sr.a<0.02 || sr.r>Math.hypot(W,H)/2){ snareRings.splice(i,1); continue; }
+    const rr=sr.r*k;
+    bctx.strokeStyle=`hsla(42,100%,74%,${sr.a*0.8})`; bctx.lineWidth=2.4;
+    bctx.beginPath();
+    bctx.moveTo(BW/2, BH/2-rr); bctx.lineTo(BW/2+rr, BH/2); bctx.lineTo(BW/2, BH/2+rr); bctx.lineTo(BW/2-rr, BH/2);
+    bctx.closePath(); bctx.stroke();
+  }
+  // hat sparkles: tiny crosses that flare and die in ~0.3 s
+  for(let i=hatSparks.length-1;i>=0;i--){
+    const hs=hatSparks[i]; hs.a*=Math.pow(0.90, Math.max(0.2,dt));
+    if(hs.a<0.03){ hatSparks.splice(i,1); continue; }
+    const sz=(hs.open?11:7)*S*k*(0.4+hs.a), x=hs.x*k, y=hs.y*k;
+    bctx.strokeStyle=`hsla(190,100%,84%,${hs.a*0.9})`; bctx.lineWidth=1.4;
+    bctx.beginPath();
+    bctx.moveTo(x-sz,y); bctx.lineTo(x+sz,y);
+    bctx.moveTo(x,y-sz); bctx.lineTo(x,y+sz);
+    bctx.stroke();
+  }
 }
 fitBg();
 
@@ -847,7 +876,7 @@ function frame(now){
   requestAnimationFrame(frame);
   let dt=(now-lastFrame)/16.667; lastFrame=now;
   if(dt>6) dt=6; if(dt<0) dt=0;
-  if(dt>0 && (scene!=='off' || ripples.length>0 || beatPulse>0.02)) drawScene(Math.min(dt,3));
+  if(dt>0 && (scene!=='off' || ripples.length>0 || snareRings.length>0 || hatSparks.length>0 || beatPulse>0.02)) drawScene(Math.min(dt,3));
   if(playing && dt>0) stepParticles(dt);
   hueDrift += (hueDriftT-hueDrift)*0.01*Math.max(0.2,dt);
   // trails: translucent fade instead of a clear

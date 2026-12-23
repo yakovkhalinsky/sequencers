@@ -116,7 +116,7 @@
     <div class="row">
       <label>Backlight <span class="seg" id="ferrobackseg"></span></label>
     </div>
-    <p class="note" style="margin:6px 0 0">The river is sealed in a glass vessel: the same particles, crossings and music, rendered as one glossy black fluid. Magnet drives the kick thump and centre pull, Viscosity decides how readily droplets split off and re-join.</p>
+    <p class="note" style="margin:6px 0 0">The river is sealed in a glass vessel as ONE finite body of fluid: a single connected blob of fixed volume that stretches, bulges and ripples but can never split, and nothing is ever added to it. Magnet drives how hard the field and the music deform it and how strongly it is held to the centre; Viscosity is its stiffness — high is rounder and slower, low is spikier and looser.</p>
   </div>
 
   <div class="panel">
@@ -236,7 +236,7 @@
   over the four-on-the-floor backbone. Switch any drum part to <b>Euclid</b> in the Drums panel
   and its rhythm becomes a Euclidean pattern — Pulses, Steps and Rotate are yours, and the
   river's density sets how many pulses land each bar (the live <b>k</b> shows what it picked).
-  Drag on the canvas to stir the current; click to splash new particles in.</p>
+  Drag on the canvas to stir the current; click to splash new particles in. In Ferrofluid the fluid is finite — drag pushes the blob around inside the glass and a click pokes it; nothing is added or taken away.</p>
 </div>
 
 <script>
@@ -383,17 +383,32 @@ function stepOnce(dt){
     p.px=p.x; p.py=p.y;
     p.x+=p.vx*dt; p.y+=p.vy*dt;
     let wrapped=false;
-    if(p.x<0){p.x+=W;wrapped=true} if(p.x>=W){p.x-=W;wrapped=true}
-    if(p.y<0){p.y+=H;wrapped=true} if(p.y>=H){p.y-=H;wrapped=true}
+    if(displayMode!=='ferro'){
+      if(p.x<0){p.x+=W;wrapped=true} if(p.x>=W){p.x-=W;wrapped=true}
+      if(p.y<0){p.y+=H;wrapped=true} if(p.y>=H){p.y-=H;wrapped=true}
+    }
     if(wrapped) p.trail=[];
     if(displayMode==='ferro'){
       // Sealed vessel: a soft magnetic pull to the centre of the disc
       // (the magnet under the device) plus a hard wall at the glass.
       // Positions still cross pitch bands, so the lead is untouched.
       const cx=W/2, cy=H/2, R=Math.min(W,H)*0.44;
-      p.vx += (cx-p.x)*0.0016*ferroMagnet*dt;
-      p.vy += (cy-p.y)*0.0016*ferroMagnet*dt;
       const dx=p.x-cx, dy=p.y-cy, d=Math.hypot(dx,dy), maxD=R*0.90;
+      // Containment only NEAR the glass: a strong centre pull (the first
+      // Ferro build) collapsed the immortal carriers into a small orbit
+      // and starved band crossings (~14/s vs the river's ~150/s). A soft
+      // wall spring lets the field keep them roaming the whole disc.
+      // a slow circulation around the vessel keeps the carriers
+      // sweeping up and down through the pitch bands (a disc has no
+      // wrap-around to recycle them, as the open river does)
+      if(d>12){
+        const sw=0.042*(0.4+ferroMagnet)*flowSpeed*S;
+        p.vx+=(-dy/d)*sw*dt; p.vy+=(dx/d)*sw*dt;
+      }
+      if(d>maxD*0.78){
+        const f=(d-maxD*0.78)/(maxD*0.22)*0.012*(0.4+ferroMagnet);
+        p.vx-=dx/(d||1)*f*dt; p.vy-=dy/(d||1)*f*dt;
+      }
       if(d>maxD){
         p.x=cx+dx/d*maxD; p.y=cy+dy/d*maxD;
         const vr=(p.vx*dx+p.vy*dy)/(d||1);
@@ -417,10 +432,11 @@ function stepOnce(dt){
         p.row=row;
       }
     } else p.row=row;
-    p.life-=dt;
-    if(p.life>0) keep.push(p);
+    if(displayMode==='ferro'){ keep.push(p); } // carriers are immortal in the vessel: no deaths, no respawns, no fluid from nowhere
+    else { p.life-=dt; if(p.life>0) keep.push(p); }
   }
   particles=keep;
+  stepBlob(dt);
   const r=rng;
   // Counts glide too: at most 3 particles in or out per frame, so
   // dragging the Particles slider doesn't dump or drain the river at
@@ -428,7 +444,7 @@ function stepOnce(dt){
   // second, instead of all in a single frame.
   if(particles.length<targetCount){
     const add=Math.min(3, targetCount-particles.length);
-    for(let i=0;i<add;i++){ const p=spawnParticle(r,true); p.row=Math.floor(p.y/BAND); p.solo=false; particles.push(p); }
+    for(let i=0;i<add;i++){ const p=spawnParticle(r,true); if(displayMode==='ferro'){ p.x=blob.bx; p.y=blob.by; p.trail=[]; } p.row=Math.floor(p.y/BAND); p.solo=false; particles.push(p); }
   } else if(particles.length>targetCount){
     // trim non-soloists first, so draining the river doesn't strip the
     // lead voices before the background
@@ -699,6 +715,7 @@ function euclidHit(part, s){
    in normal use. */
 window.__ff={
   ferro:()=>({mode:displayMode, magnet:ferroMagnet, visc:ferroVisc, back:ferroBack, hue:Math.round(ferroHue)}),
+  blob:()=>blobStats(),
   hits:{kick:[], clap:[], hat:[]},
   kLog:[],
   euclid:()=>({k:{...euclidK}, pulses:{...euclidPulses}, steps:{...euclidSteps}, rot:{...euclidRot},
@@ -1049,14 +1066,110 @@ fitBg();
 
 
 /* ============ FERROFLUID CONTAINER (Display = Ferrofluid) ============
-   Same particles, same crossings, same music — a different renderer.
-   The particles are drawn as white blobs on a small offscreen canvas,
-   tinted black and upscaled (smoothing merges neighbours into one
-   gooey mass with satellite droplets), then composited inside a
-   clipped glass disc over a slowly cycling backlight. The goo pass
-   runs at 0.42x disc resolution so it stays cheap. */
-const ferroOff=document.createElement('canvas'), ferroFctx=ferroOff.getContext('2d');
-const ferroTint=document.createElement('canvas'), ferroTctx=ferroTint.getContext('2d');
+   FINITE FLUID MODEL (rework, 23 Dec): the fluid is ONE closed radial
+   contour — FERRO_N perimeter points, radius as a function of angle
+   around a drifting centre. A single-valued radius can stretch into
+   lobes and spikes but can NEVER split into droplets. Every sim
+   substep the contour is renormalised so its enclosed polygon area
+   equals a fixed target (25% of the disc): the volume is finite and
+   conserved — kicks, bass, pokes and stirs only deform it. Music
+   deformation at render time uses reciprocal sx/sy scales (sx*sy=1),
+   so it conserves area too. The existing particles still generate
+   crossings/lead/bass, but in Ferro they are invisible carriers:
+   confined in the disc, no wrap, no life/death/respawn, and any
+   (re)placement happens at the blob centre. The old offscreen goo
+   canvases are gone — a contour path is far cheaper. */
+const FERRO_N=128;
+const FERRO_AREA_FRAC=0.25; // of the disc's area
+let blob={init:false, bx:0, by:0, bvx:0, bvy:0, r:new Float32Array(FERRO_N).fill(1), v:new Float32Array(FERRO_N).fill(0)};
+function ferroGeom(){ return {cx:W/2, cy:H/2, R:Math.min(W,H)*0.44}; }
+function blobBaseR(R){ return R*Math.sqrt(FERRO_AREA_FRAC); } // radius of the equivalent circle
+function blobTargetArea(R){ return FERRO_AREA_FRAC*Math.PI*R*R; }
+function blobPolyArea(R0){
+  let a=0;
+  for(let i=0;i<FERRO_N;i++){
+    const j=(i+1)%FERRO_N, t1=i/FERRO_N*Math.PI*2, t2=j/FERRO_N*Math.PI*2;
+    a += (Math.cos(t1)*blob.r[i])*(Math.sin(t2)*blob.r[j]) - (Math.cos(t2)*blob.r[j])*(Math.sin(t1)*blob.r[i]);
+  }
+  return Math.abs(a)*0.5*R0*R0;
+}
+function blobStats(){
+  const {cx,cy,R}=ferroGeom(), R0=blobBaseR(R), area=blobPolyArea(R0), target=blobTargetArea(R);
+  return {init:blob.init, n:FERRO_N, area:Math.round(area), target:Math.round(target), relArea:+(area/target).toFixed(4),
+          bx:Math.round(blob.bx), by:Math.round(blob.by), cx:Math.round(cx), cy:Math.round(cy), R:Math.round(R), R0:Math.round(R0)};
+}
+function initBlob(){
+  const {cx,cy}=ferroGeom();
+  blob.bx=cx; blob.by=cy; blob.bvx=0; blob.bvy=0;
+  blob.r.fill(1); blob.v.fill(0); blob.init=true;
+}
+function gatherFerro(){
+  // Pull every carrier inside the glass (used on entering Ferro and on
+  // Dice): positions clamp to the disc wall, never spawn from the sides.
+  const {cx,cy,R}=ferroGeom(), maxD=R*0.90;
+  for(const p of particles){
+    const dx=p.x-cx, dy=p.y-cy, d=Math.hypot(dx,dy);
+    if(d>maxD){ p.x=cx+dx/d*maxD; p.y=cy+dy/d*maxD; }
+    p.row=Math.max(0,Math.min(ROWS-1,Math.floor(p.y/BAND))); // teleports are not crossings
+    p.trail=[];
+  }
+}
+function stepBlob(dt){
+  if(displayMode!=='ferro') return;
+  if(!blob.init) initBlob();
+  const {cx,cy,R}=ferroGeom(), R0=blobBaseR(R);
+  // --- centre: drifts with the flow field at its position, sprung to
+  // the disc centre by the magnet, kept well inside the glass ---
+  const a=fieldAngle(blob.bx, blob.by);
+  const pull=0.0022*(0.35+ferroMagnet);
+  blob.bvx += (Math.cos(a)*0.028*flowSpeed*S*ferroMagnet + (cx-blob.bx)*pull)*dt;
+  blob.bvy += (Math.sin(a)*0.028*flowSpeed*S*ferroMagnet + (cy-blob.by)*pull)*dt;
+  const dampC=Math.pow(0.955, dt);
+  blob.bvx*=dampC; blob.bvy*=dampC;
+  blob.bx+=blob.bvx*dt; blob.by+=blob.bvy*dt;
+  { const dx=blob.bx-cx, dy=blob.by-cy, d=Math.hypot(dx,dy), maxOff=R*0.34;
+    if(d>maxOff){ blob.bx=cx+dx/d*maxOff; blob.by=cy+dy/d*maxOff; } }
+  // --- contour: each perimeter point springs toward a field-driven
+  // target radius. Viscosity = stiffness/smoothing: high is rounder,
+  // slower, smoother; low is spikier and looser. ---
+  const stiff=0.028 - ferroVisc*0.016;              // high visc -> slower recovery
+  const dampF=Math.pow(0.80 + ferroVisc*0.16, dt);  // high visc -> more velocity damping
+  const amp=0.24*ferroMagnet*(0.45+0.55*Math.min(1.6,turb)/1.1);
+  for(let i=0;i<FERRO_N;i++){
+    const th=i/FERRO_N*Math.PI*2, co=Math.cos(th), si=Math.sin(th);
+    const px=blob.bx+co*R0*1.35, py=blob.by+si*R0*1.35;
+    const f=fieldAngle(px,py)/Math.PI; // seeded field, style/turbulence included
+    const target=1 + amp*Math.tanh(f);
+    blob.v[i] += (target-blob.r[i])*stiff*dt;
+    blob.v[i] *= dampF;
+    blob.r[i] += blob.v[i]*dt;
+    if(blob.r[i]<0.18) blob.r[i]=0.18; // a spike can sharpen, never collapse through the centre
+  }
+  // neighbour smoothing (surface tension): 1 pass, more when viscous
+  const sm=0.05 + ferroVisc*0.30, src=Float32Array.from(blob.r);
+  for(let i=0;i<FERRO_N;i++){
+    const avg=(src[(i+FERRO_N-1)%FERRO_N]+src[(i+1)%FERRO_N])/2;
+    blob.r[i]=blob.r[i]*(1-sm)+avg*sm;
+  }
+  // --- FINITE VOLUME: renormalise to the exact target area ---
+  const area=blobPolyArea(R0);
+  if(area>1){
+    const k=Math.sqrt(blobTargetArea(R)/area);
+    for(let i=0;i<FERRO_N;i++) blob.r[i]*=k;
+  }
+}
+function blobPoke(x,y,power){
+  if(displayMode!=='ferro') return;
+  if(!blob.init) initBlob();
+  const dx=x-blob.bx, dy=y-blob.by, ang=Math.atan2(dy,dx), d=Math.hypot(dx,dy)||1;
+  for(let i=0;i<FERRO_N;i++){
+    let dd=i/FERRO_N*Math.PI*2 - ang;
+    dd=Math.atan2(Math.sin(dd), Math.cos(dd));
+    const w=Math.exp(-(dd*dd)/(2*0.32*0.32));
+    blob.v[i]-=power*w; // local dent, existing fluid only
+  }
+  blob.bvx-=dx/d*power*1.4*S; blob.bvy-=dy/d*power*1.4*S; // shove the whole body away from the poke
+}
 const ferroStatic=document.createElement('canvas');
 function buildFerroStatic(){
   // Room, tripod, shadow and rim never change between frames — they
@@ -1106,59 +1219,46 @@ function drawFerro(now, dt){
     ctx.fillStyle=`rgba(255,255,255,${0.20*beatPulse*ferroMagnet})`;
     ctx.fillRect(cx-R,cy-R,R*2,R*2);
   }
-  // --- gooey fluid silhouette on the offscreen ---
-  const GOO=0.42, gw=Math.max(60,Math.round(R*2*GOO)), gh=gw;
-  if(ferroOff.width!==gw){ ferroOff.width=gw; ferroOff.height=gh; ferroTint.width=gw; ferroTint.height=gh; }
-  const f=ferroFctx;
-  f.clearRect(0,0,gw,gh); f.fillStyle='#fff'; f.strokeStyle='#fff'; f.lineCap='round';
-  const rad=(13 + ferroVisc*15) * S * GOO * (1 + 0.10*beatPulse*ferroMagnet);
-  for(const p of particles){
-    const x=(p.x-(cx-R))*GOO, y=(p.y-(cy-R))*GOO;
-    if(x<-30||y<-30||x>gw+30||y>gh+30) continue;
-    const rr=rad*(0.55+0.5*(p.size||1))*(p.solo?1.25:1);
-    f.beginPath(); f.arc(x,y,rr,0,7); f.fill();
-    // tendril along recent motion: gives the jagged, spiky rim
-    if(p.trail && p.trail.length>3){
-      const a=p.trail[Math.max(0,p.trail.length-5)];
-      f.lineWidth=rr*1.15;
-      f.beginPath(); f.moveTo((a.x-(cx-R))*GOO,(a.y-(cy-R))*GOO); f.lineTo(x,y); f.stroke();
-    }
-    // radial spike on fast particles (hat/snare jitter feeds hatPulse)
-    const sp=Math.hypot(p.vx,p.vy);
-    if(sp>1.7){
-      const d=Math.hypot(p.x-cx,p.y-cy)||1, ux=(p.x-cx)/d, uy=(p.y-cy)/d;
-      const len=(7 + sp*4 + hatPulse*7*ferroMagnet + snarePulse*5) * S * GOO;
-      f.lineWidth=2.6*S*GOO+1;
-      f.beginPath(); f.moveTo(x,y); f.lineTo(x+ux*len, y+uy*len); f.stroke();
-    }
+  // --- the finite blob: one closed contour, area-preserving music
+  // deformation (every scale below is paired with its reciprocal) ---
+  if(!blob.init) initBlob();
+  const R0=blobBaseR(R);
+  const kx=1 + 0.06*beatPulse*ferroMagnet;         // kick bulge
+  const bxS=1 + 0.10*bassPulse*ferroMagnet;        // bass stretch
+  const fl=1 - 0.07*snarePulse*ferroMagnet;        // snare flatten
+  const sx=kx*bxS/fl, sy=(1/kx)*(1/bxS)*fl;        // sx*sy = 1 exactly
+  const rt=now/1000;
+  const pts=[];
+  for(let i=0;i<FERRO_N;i++){
+    const th=i/FERRO_N*Math.PI*2;
+    const ripple=1 + hatPulse*0.035*ferroMagnet*Math.sin(th*22 - rt*20)
+                   + snarePulse*0.020*ferroMagnet*Math.sin(th*13 + rt*17);
+    const rr=blob.r[i]*R0*ripple;
+    pts.push([blob.bx + Math.cos(th)*rr*sx, blob.by + Math.sin(th)*rr*sy]);
   }
-  // tint the silhouette black (and a white copy for specular)
-  const t=ferroTctx;
-  t.globalCompositeOperation='source-over'; t.clearRect(0,0,gw,gh);
-  t.drawImage(ferroOff,0,0);
-  t.globalCompositeOperation='source-in'; t.fillStyle='#050505'; t.fillRect(0,0,gw,gh);
-  // specular rim light: white copy of the silhouette drawn FIRST,
-  // offset up-left, so the black mass laid over it leaves only a
-  // bright crescent on its upper edge.
-  t.globalCompositeOperation='source-over'; t.clearRect(0,0,gw,gh);
-  t.drawImage(ferroOff,0,0);
-  t.globalCompositeOperation='source-in'; t.fillStyle='#ffffff'; t.fillRect(0,0,gw,gh);
-  ctx.save();
-  ctx.globalAlpha=0.32; ctx.translate(-R*0.016,-R*0.022);
-  ctx.drawImage(ferroTint, cx-R, cy-R, R*2, R*2);
-  ctx.restore();
-  // re-tint black (the tint canvas currently holds the white copy)
-  t.globalCompositeOperation='source-over'; t.clearRect(0,0,gw,gh);
-  t.drawImage(ferroOff,0,0);
-  t.globalCompositeOperation='source-in'; t.fillStyle='#050505'; t.fillRect(0,0,gw,gh);
-  // composite: kick = uniform thump, bass = horizontal stretch.
-  // Drawn 3x so the soft upscaled alpha builds to a solid black core.
-  const pulse=1 + 0.05*beatPulse*ferroMagnet;
-  const sx=pulse*(1 + 0.07*bassPulse*ferroMagnet), sy=pulse*(1 - 0.045*bassPulse*ferroMagnet);
-  ctx.save();
-  ctx.translate(cx,cy); ctx.scale(sx,sy); ctx.translate(-cx,-cy);
-  ctx.imageSmoothingEnabled=true;
-  for(let i=0;i<3;i++) ctx.drawImage(ferroTint, cx-R, cy-R, R*2, R*2);
+  const blobPath=(ox,oy)=>{
+    ctx.beginPath();
+    const n=pts.length;
+    let mx=(pts[n-1][0]+pts[0][0])/2+ox, my=(pts[n-1][1]+pts[0][1])/2+oy;
+    ctx.moveTo(mx,my);
+    for(let i=0;i<n;i++){
+      const p=pts[i], q=pts[(i+1)%n];
+      ctx.quadraticCurveTo(p[0]+ox, p[1]+oy, (p[0]+q[0])/2+ox, (p[1]+q[1])/2+oy);
+    }
+    ctx.closePath();
+  };
+  // specular crescent first (offset white copy), then the black body
+  blobPath(-R*0.014,-R*0.020);
+  ctx.fillStyle='rgba(255,255,255,0.30)'; ctx.fill();
+  blobPath(0,0);
+  const sheen=ctx.createRadialGradient(blob.bx-R0*0.45, blob.by-R0*0.55, R0*0.1, blob.bx, blob.by, R0*1.5);
+  sheen.addColorStop(0,'#26282d'); sheen.addColorStop(0.45,'#0d0e10'); sheen.addColorStop(1,'#050505');
+  ctx.fillStyle=sheen; ctx.fill();
+  // wet gloss highlight, clipped inside the body
+  ctx.save(); blobPath(0,0); ctx.clip();
+  const gloss=ctx.createRadialGradient(blob.bx-R0*0.38, blob.by-R0*0.52, 0, blob.bx-R0*0.38, blob.by-R0*0.52, R0*0.95);
+  gloss.addColorStop(0,'rgba(255,255,255,0.14)'); gloss.addColorStop(1,'rgba(255,255,255,0)');
+  ctx.fillStyle=gloss; ctx.fillRect(blob.bx-R0*1.6, blob.by-R0*1.6, R0*3.2, R0*3.2);
   ctx.restore();
   ctx.restore(); // unclip
   // glass reflection + rim edge
@@ -1302,6 +1402,11 @@ cv.addEventListener('pointermove',e=>{
   if(!stirring) return;
   const pt=ptFromEvent(e), dx=pt.x-lastPt.x, dy=pt.y-lastPt.y;
   moved+=Math.abs(dx)+Math.abs(dy);
+  if(displayMode==='ferro' && blob.init){
+    // stir the finite body itself: shove the centre, ripple the rim near the hand
+    blob.bvx+=dx*0.012; blob.bvy+=dy*0.012;
+    blobPoke(pt.x, pt.y, -0.05);
+  }
   for(const p of particles){
     const d=Math.hypot(p.x-pt.x,p.y-pt.y), R=100*S;
     if(d<R){ const w=(1-d/R)*0.14; p.vx+=dx*w*2.2; p.vy+=dy*w*2.2; }
@@ -1309,12 +1414,9 @@ cv.addEventListener('pointermove',e=>{
   lastPt=pt;
 });
 cv.addEventListener('pointerup',e=>{
-  if(stirring && moved<6){ // a click: splash
-    let pt=ptFromEvent(e);
-    if(displayMode==='ferro'){ // splashes land inside the glass
-      const cx=W/2, cy=H/2, R=Math.min(W,H)*0.44, d=Math.hypot(pt.x-cx,pt.y-cy);
-      if(d>R*0.8){ pt={x:cx+(pt.x-cx)/d*R*0.8, y:cy+(pt.y-cy)/d*R*0.8}; }
-    }
+  if(stirring && moved<6){ // a click
+    const pt=ptFromEvent(e);
+    if(displayMode==='ferro'){ blobPoke(pt.x, pt.y, 0.4); stirring=false; return; } // poke: dent + shove, no fluid added
     for(let i=0;i<12;i++){
       const p=spawnParticle(rng,true); p.x=pt.x+(rng()-0.5)*30*S; p.y=pt.y+(rng()-0.5)*30*S;
       p.vx=(rng()-0.5)*3*S; p.vy=(rng()-0.5)*3*S; p.row=Math.floor(p.y/BAND);
@@ -1328,7 +1430,7 @@ cv.addEventListener('pointerup',e=>{
 $('play').onclick=()=>setPlaying(!playing);
 $('dice').onclick=()=>{
   seed=(Math.random()*89999+10000)|0; rng=mulberry32(seed^0x9e3779b9);
-  seedField(); seedParticles(); pending=[]; pendingLead=[]; totalCrossings=0;
+  seedField(); seedParticles(); if(displayMode==='ferro'){ initBlob(); gatherFerro(); } pending=[]; pendingLead=[]; totalCrossings=0;
   $('crossval').textContent='0 crossings';
   bar=0; $('barval').textContent=0;
   $('seedval').textContent=seed; history.replaceState(null,'','?seed='+seed);
@@ -1384,6 +1486,7 @@ makeSeg('styleseg', [['river','River'],['eddies','Eddies'],['drift','Drift'],['s
 makeSeg('displayseg', [['river','River'],['ferro','Ferrofluid']], 'river',
   v=>{ displayMode=v; document.body.classList.toggle('ferro', v==='ferro');
        $('containerpanel').style.display = v==='ferro' ? '' : 'none';
+       if(v==='ferro'){ initBlob(); gatherFerro(); } // carriers gather into the vessel; River releases them back to the full field untouched
        ctx.fillStyle='#06070b'; ctx.fillRect(0,0,W,H); });
 makeSeg('ferrobackseg', [['cycle','Cycle'],['hold','Hold'],['dim','Dim']], 'cycle', v=>{ ferroBack=v; });
 $('ferromagnet').oninput=e=>{ ferroMagnet=+e.target.value/100; $('ferromagnetval').textContent=(+e.target.value/100).toFixed(1)+'×'; };

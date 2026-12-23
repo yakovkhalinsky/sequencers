@@ -19,6 +19,7 @@
   /* screen blend: the particle canvas's black becomes transparent, so
      backdrop scenes glow through underneath the neon */
   #paper{z-index:1;mix-blend-mode:screen}
+  body.ferro #paper{mix-blend-mode:normal}
   .wrap{position:fixed;left:14px;top:14px;bottom:14px;width:min(500px,94vw);z-index:5;overflow-y:auto;
     padding:18px 16px 22px;border:1px solid var(--line);border-radius:14px;
     background:rgba(8,11,18,.68);backdrop-filter:blur(16px) saturate(1.25);-webkit-backdrop-filter:blur(16px) saturate(1.25);
@@ -97,6 +98,25 @@
       <label>Scale <span class="seg" id="scaleseg"></span></label>
       <label>Bass rhythm <span class="seg" id="bassseg"></span></label>
     </div>
+  </div>
+
+  <div class="panel">
+    <h2>Display</h2>
+    <div class="row" style="margin-top:0">
+      <label>Display <span class="seg" id="displayseg"></span></label>
+    </div>
+  </div>
+
+  <div class="panel" id="containerpanel" style="display:none">
+    <h2>Container — Ferrofluid</h2>
+    <div class="row" style="margin-top:0">
+      <label>Magnet <input id="ferromagnet" type="range" min="0" max="200" value="100"><span class="val" id="ferromagnetval">1.0×</span></label>
+      <label>Viscosity <input id="ferrovisc" type="range" min="0" max="100" value="50"><span class="val" id="ferroviscval">50%</span></label>
+    </div>
+    <div class="row">
+      <label>Backlight <span class="seg" id="ferrobackseg"></span></label>
+    </div>
+    <p class="note" style="margin:6px 0 0">The river is sealed in a glass vessel: the same particles, crossings and music, rendered as one glossy black fluid. Magnet drives the kick thump and centre pull, Viscosity decides how readily droplets split off and re-join.</p>
   </div>
 
   <div class="panel">
@@ -258,6 +278,8 @@ let euclidK={kick:4, clap:2, hat:5};       // live k, density-driven
 let euclidPat={kick:null, clap:null, hat:null};
 let densitySmooth=6;                        // smoothed crossings/step
 let bassMode='drive', bassVar=0.35, bassOct=0.25, bassGate=1, bassColourPc=-1;
+let displayMode='river', ferroMagnet=1.0, ferroVisc=0.5, ferroBack='cycle', ferroHue=140;
+let bassPulse=0, snarePulse=0, hatPulse=0;
 /* Slider smoothing: handlers set TARGETS and tick() eases the live
    values toward them, so a drag becomes one glide instead of dozens of
    abrupt jumps (the "jitter"). Tempo is worse — every input event used
@@ -364,6 +386,21 @@ function stepOnce(dt){
     if(p.x<0){p.x+=W;wrapped=true} if(p.x>=W){p.x-=W;wrapped=true}
     if(p.y<0){p.y+=H;wrapped=true} if(p.y>=H){p.y-=H;wrapped=true}
     if(wrapped) p.trail=[];
+    if(displayMode==='ferro'){
+      // Sealed vessel: a soft magnetic pull to the centre of the disc
+      // (the magnet under the device) plus a hard wall at the glass.
+      // Positions still cross pitch bands, so the lead is untouched.
+      const cx=W/2, cy=H/2, R=Math.min(W,H)*0.44;
+      p.vx += (cx-p.x)*0.0016*ferroMagnet*dt;
+      p.vy += (cy-p.y)*0.0016*ferroMagnet*dt;
+      const dx=p.x-cx, dy=p.y-cy, d=Math.hypot(dx,dy), maxD=R*0.90;
+      if(d>maxD){
+        p.x=cx+dx/d*maxD; p.y=cy+dy/d*maxD;
+        const vr=(p.vx*dx+p.vy*dy)/(d||1);
+        if(vr>0){ p.vx-=1.6*vr*dx/(d||1); p.vy-=1.6*vr*dy/(d||1); }
+        p.trail=[];
+      }
+    }
     if(!p.trail) p.trail=[];
     p.trail.push({x:p.x,y:p.y});
     if(p.trail.length>16) p.trail.shift();
@@ -537,6 +574,7 @@ function bass16(midi,t,vel,gate=1){
   o.connect(fl); sub.connect(gs); gs.connect(fl); fl.connect(g); g.connect(bassBus);
   const len=0.05+0.22*gate;
   o.start(t); sub.start(t); o.stop(t+len+0.05); sub.stop(t+len+0.05);
+  bassPulse=1;
   midiNote(1, midi, vel, t, 0.23*gate);
 }
 let noiseBuf=null;
@@ -550,6 +588,7 @@ function hat(t,open,vel){
   const g=AC.createGain(); env(g,t,0.13*vel,0.001,open?0.28:0.045);
   s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t+(open?0.34:0.08));
   // hats twinkle: a few short-lived sparkles per hit (more for open)
+  hatPulse=1;
   for(let i=0;i<(open?4:3);i++)
     hatSparks.push({x:Math.random()*W, y:Math.random()*H*0.75, a:0.85, open});
   if(hatSparks.length>40) hatSparks.splice(0, hatSparks.length-40);
@@ -572,6 +611,7 @@ function snare(t,vel){
   o.frequency.setValueAtTime(190,t); o.frequency.exponentialRampToValueAtTime(150,t+0.08);
   const go=AC.createGain(); env(go,t,0.42*vel,0.001,0.085);
   o.connect(go); go.connect(master); o.start(t); o.stop(t+0.12);
+  snarePulse=1;
   snareRings.push({r:0,a:0.9}); if(snareRings.length>4) snareRings.shift();
   sparkFlash();
   midiDrum('clap', 38, vel, t, 0.16);
@@ -658,6 +698,7 @@ function euclidHit(part, s){
    density, and the k history per bar. Used by verification; harmless
    in normal use. */
 window.__ff={
+  ferro:()=>({mode:displayMode, magnet:ferroMagnet, visc:ferroVisc, back:ferroBack, hue:Math.round(ferroHue)}),
   hits:{kick:[], clap:[], hat:[]},
   kLog:[],
   euclid:()=>({k:{...euclidK}, pulses:{...euclidPulses}, steps:{...euclidSteps}, rot:{...euclidRot},
@@ -1006,15 +1047,153 @@ function drawScene(dt){
 }
 fitBg();
 
+
+/* ============ FERROFLUID CONTAINER (Display = Ferrofluid) ============
+   Same particles, same crossings, same music — a different renderer.
+   The particles are drawn as white blobs on a small offscreen canvas,
+   tinted black and upscaled (smoothing merges neighbours into one
+   gooey mass with satellite droplets), then composited inside a
+   clipped glass disc over a slowly cycling backlight. The goo pass
+   runs at 0.42x disc resolution so it stays cheap. */
+const ferroOff=document.createElement('canvas'), ferroFctx=ferroOff.getContext('2d');
+const ferroTint=document.createElement('canvas'), ferroTctx=ferroTint.getContext('2d');
+const ferroStatic=document.createElement('canvas');
+function buildFerroStatic(){
+  // Room, tripod, shadow and rim never change between frames — they
+  // are prerendered once per size so the per-frame cost stays in the
+  // goo pass, not in full-screen gradients.
+  ferroStatic.width=W; ferroStatic.height=H;
+  const g=ferroStatic.getContext('2d');
+  const cx=W/2, cy=H/2, R=Math.min(W,H)*0.44;
+  g.fillStyle='#060607'; g.fillRect(0,0,W,H);
+  const vg=g.createRadialGradient(cx,cy,R*0.4,cx,cy,Math.max(W,H)*0.75);
+  vg.addColorStop(0,'rgba(255,255,255,0.05)'); vg.addColorStop(1,'rgba(0,0,0,0.55)');
+  g.fillStyle=vg; g.fillRect(0,0,W,H);
+  g.strokeStyle='#17181c'; g.lineWidth=13*S; g.lineCap='round';
+  g.beginPath();
+  g.moveTo(cx-R*0.42, cy+R*0.80); g.lineTo(cx-R*0.60, cy+R*1.22);
+  g.moveTo(cx+R*0.42, cy+R*0.80); g.lineTo(cx+R*0.60, cy+R*1.22);
+  g.moveTo(cx, cy+R*0.92); g.lineTo(cx, cy+R*1.26);
+  g.stroke();
+  g.fillStyle='rgba(0,0,0,0.5)';
+  g.beginPath(); g.ellipse(cx, cy+R*1.24, R*0.72, R*0.10, 0, 0, 7); g.fill();
+  const rim=g.createRadialGradient(cx-R*0.35, cy-R*0.4, R*0.2, cx, cy, R*1.09);
+  rim.addColorStop(0,'#ffffff'); rim.addColorStop(0.75,'#d7d9de'); rim.addColorStop(1,'#8f939c');
+  g.fillStyle=rim;
+  g.beginPath(); g.arc(cx,cy,R*1.07,0,7); g.fill();
+  g.fillStyle='#26282d';
+  g.beginPath(); g.arc(cx,cy,R*1.015,0,7); g.fill();
+}
+function drawFerro(now, dt){
+  const cx=W/2, cy=H/2, R=Math.min(W,H)*0.44;
+  const dk=Math.pow(0.93, Math.max(0.2,dt));
+  beatPulse*=dk; bassPulse*=Math.pow(0.90, Math.max(0.2,dt));
+  snarePulse*=dk; hatPulse*=Math.pow(0.85, Math.max(0.2,dt));
+  if(ferroBack==='cycle') ferroHue=(ferroHue + dt*0.12) % 360;
+  const dim = ferroBack==='dim';
+  if(ferroStatic.width!==W || ferroStatic.height!==H) buildFerroStatic();
+  ctx.drawImage(ferroStatic,0,0);
+  // backlight, clipped to the glass
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx,cy,R,0,7); ctx.clip();
+  const hue=ferroHue, li=dim?26:60, sat=dim?45:92;
+  const bl=ctx.createRadialGradient(cx-R*0.3, cy-R*0.35, R*0.1, cx, cy, R*1.25);
+  bl.addColorStop(0,`hsl(${hue},${sat}%,${li+14}%)`);
+  bl.addColorStop(0.55,`hsl(${(hue+70)%360},${sat}%,${li}%)`);
+  bl.addColorStop(1,`hsl(${(hue+150)%360},${sat}%,${Math.max(8,li-16)}%)`);
+  ctx.fillStyle=bl; ctx.fillRect(cx-R,cy-R,R*2,R*2);
+  if(beatPulse>0.02){ // the whole face pumps with the kick
+    ctx.fillStyle=`rgba(255,255,255,${0.20*beatPulse*ferroMagnet})`;
+    ctx.fillRect(cx-R,cy-R,R*2,R*2);
+  }
+  // --- gooey fluid silhouette on the offscreen ---
+  const GOO=0.42, gw=Math.max(60,Math.round(R*2*GOO)), gh=gw;
+  if(ferroOff.width!==gw){ ferroOff.width=gw; ferroOff.height=gh; ferroTint.width=gw; ferroTint.height=gh; }
+  const f=ferroFctx;
+  f.clearRect(0,0,gw,gh); f.fillStyle='#fff'; f.strokeStyle='#fff'; f.lineCap='round';
+  const rad=(13 + ferroVisc*15) * S * GOO * (1 + 0.10*beatPulse*ferroMagnet);
+  for(const p of particles){
+    const x=(p.x-(cx-R))*GOO, y=(p.y-(cy-R))*GOO;
+    if(x<-30||y<-30||x>gw+30||y>gh+30) continue;
+    const rr=rad*(0.55+0.5*(p.size||1))*(p.solo?1.25:1);
+    f.beginPath(); f.arc(x,y,rr,0,7); f.fill();
+    // tendril along recent motion: gives the jagged, spiky rim
+    if(p.trail && p.trail.length>3){
+      const a=p.trail[Math.max(0,p.trail.length-5)];
+      f.lineWidth=rr*1.15;
+      f.beginPath(); f.moveTo((a.x-(cx-R))*GOO,(a.y-(cy-R))*GOO); f.lineTo(x,y); f.stroke();
+    }
+    // radial spike on fast particles (hat/snare jitter feeds hatPulse)
+    const sp=Math.hypot(p.vx,p.vy);
+    if(sp>1.7){
+      const d=Math.hypot(p.x-cx,p.y-cy)||1, ux=(p.x-cx)/d, uy=(p.y-cy)/d;
+      const len=(7 + sp*4 + hatPulse*7*ferroMagnet + snarePulse*5) * S * GOO;
+      f.lineWidth=2.6*S*GOO+1;
+      f.beginPath(); f.moveTo(x,y); f.lineTo(x+ux*len, y+uy*len); f.stroke();
+    }
+  }
+  // tint the silhouette black (and a white copy for specular)
+  const t=ferroTctx;
+  t.globalCompositeOperation='source-over'; t.clearRect(0,0,gw,gh);
+  t.drawImage(ferroOff,0,0);
+  t.globalCompositeOperation='source-in'; t.fillStyle='#050505'; t.fillRect(0,0,gw,gh);
+  // specular rim light: white copy of the silhouette drawn FIRST,
+  // offset up-left, so the black mass laid over it leaves only a
+  // bright crescent on its upper edge.
+  t.globalCompositeOperation='source-over'; t.clearRect(0,0,gw,gh);
+  t.drawImage(ferroOff,0,0);
+  t.globalCompositeOperation='source-in'; t.fillStyle='#ffffff'; t.fillRect(0,0,gw,gh);
+  ctx.save();
+  ctx.globalAlpha=0.32; ctx.translate(-R*0.016,-R*0.022);
+  ctx.drawImage(ferroTint, cx-R, cy-R, R*2, R*2);
+  ctx.restore();
+  // re-tint black (the tint canvas currently holds the white copy)
+  t.globalCompositeOperation='source-over'; t.clearRect(0,0,gw,gh);
+  t.drawImage(ferroOff,0,0);
+  t.globalCompositeOperation='source-in'; t.fillStyle='#050505'; t.fillRect(0,0,gw,gh);
+  // composite: kick = uniform thump, bass = horizontal stretch.
+  // Drawn 3x so the soft upscaled alpha builds to a solid black core.
+  const pulse=1 + 0.05*beatPulse*ferroMagnet;
+  const sx=pulse*(1 + 0.07*bassPulse*ferroMagnet), sy=pulse*(1 - 0.045*bassPulse*ferroMagnet);
+  ctx.save();
+  ctx.translate(cx,cy); ctx.scale(sx,sy); ctx.translate(-cx,-cy);
+  ctx.imageSmoothingEnabled=true;
+  for(let i=0;i<3;i++) ctx.drawImage(ferroTint, cx-R, cy-R, R*2, R*2);
+  ctx.restore();
+  ctx.restore(); // unclip
+  // glass reflection + rim edge
+  ctx.strokeStyle='rgba(255,255,255,0.35)'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.arc(cx,cy,R-1,0,7); ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,255,0.20)'; ctx.lineWidth=R*0.10;
+  ctx.beginPath(); ctx.arc(cx,cy,R*0.86,Math.PI*1.12,Math.PI*1.52); ctx.stroke();
+  // note names: white with a heavy dark outline reads over the backlight
+  if(noteLabels.length){
+    ctx.textAlign='center';
+    ctx.font=`800 ${Math.round(34+10*S)}px "Segoe UI",system-ui,sans-serif`;
+    ctx.lineJoin='round';
+    for(let i=noteLabels.length-1;i>=0;i--){
+      const L=noteLabels[i], age=(now-L.born)/1150;
+      if(age>=1){ noteLabels.splice(i,1); continue; }
+      const y=L.y - age*52*S - 16;
+      ctx.shadowBlur=0;
+      ctx.lineWidth=7; ctx.strokeStyle=`rgba(0,0,0,${0.75*(1-age)})`;
+      ctx.strokeText(L.text, L.x, y);
+      ctx.fillStyle=`rgba(255,255,255,${1-age})`;
+      ctx.fillText(L.text, L.x, y);
+    }
+  }
+}
+
 /* ================= RENDER + SIM LOOP ================= */
 let lastFrame=performance.now();
 function frame(now){
   requestAnimationFrame(frame);
   let dt=(now-lastFrame)/16.667; lastFrame=now;
   if(dt>6) dt=6; if(dt<0) dt=0;
-  if(dt>0 && (scene!=='off' || ripples.length>0 || snareRings.length>0 || hatSparks.length>0 || beatPulse>0.02)) drawScene(Math.min(dt,3));
+  if(dt>0 && displayMode!=='ferro' && (scene!=='off' || ripples.length>0 || snareRings.length>0 || hatSparks.length>0 || beatPulse>0.02)) drawScene(Math.min(dt,3));
   if(playing && dt>0) stepParticles(dt);
   hueDrift += (hueDriftT-hueDrift)*0.01*Math.max(0.2,dt);
+  if(displayMode==='ferro'){ drawFerro(now, Math.min(dt,3)); return; }
   // trails: translucent fade instead of a clear
   ctx.fillStyle='rgba(6,7,11,0.045)'; ctx.fillRect(0,0,W,H);
   // the visible current: faint streamlines riding the same field
@@ -1131,7 +1310,11 @@ cv.addEventListener('pointermove',e=>{
 });
 cv.addEventListener('pointerup',e=>{
   if(stirring && moved<6){ // a click: splash
-    const pt=ptFromEvent(e);
+    let pt=ptFromEvent(e);
+    if(displayMode==='ferro'){ // splashes land inside the glass
+      const cx=W/2, cy=H/2, R=Math.min(W,H)*0.44, d=Math.hypot(pt.x-cx,pt.y-cy);
+      if(d>R*0.8){ pt={x:cx+(pt.x-cx)/d*R*0.8, y:cy+(pt.y-cy)/d*R*0.8}; }
+    }
     for(let i=0;i<12;i++){
       const p=spawnParticle(rng,true); p.x=pt.x+(rng()-0.5)*30*S; p.y=pt.y+(rng()-0.5)*30*S;
       p.vx=(rng()-0.5)*3*S; p.vy=(rng()-0.5)*3*S; p.row=Math.floor(p.y/BAND);
@@ -1198,6 +1381,13 @@ function setSeg(id, val){
 }
 makeSeg('styleseg', [['river','River'],['eddies','Eddies'],['drift','Drift'],['storm','Storm']], 'river',
   v=>{ fieldStyle=FIELD_STYLES[v]||FIELD_STYLES.river; });
+makeSeg('displayseg', [['river','River'],['ferro','Ferrofluid']], 'river',
+  v=>{ displayMode=v; document.body.classList.toggle('ferro', v==='ferro');
+       $('containerpanel').style.display = v==='ferro' ? '' : 'none';
+       ctx.fillStyle='#06070b'; ctx.fillRect(0,0,W,H); });
+makeSeg('ferrobackseg', [['cycle','Cycle'],['hold','Hold'],['dim','Dim']], 'cycle', v=>{ ferroBack=v; });
+$('ferromagnet').oninput=e=>{ ferroMagnet=+e.target.value/100; $('ferromagnetval').textContent=(+e.target.value/100).toFixed(1)+'×'; };
+$('ferrovisc').oninput=e=>{ ferroVisc=+e.target.value/100; $('ferroviscval').textContent=e.target.value+'%'; };
 makeSeg('sceneseg', [['off','Off'],['nebula','Nebula'],['stars','Stars'],['rain','Rain'],['aurora','Aurora']], 'off',
   v=>{ scene=v; initScene(); });
 $('scenebright').oninput=e=>{ sceneBrightBase=+e.target.value/100; bgEl.style.filter=`brightness(${sceneBrightBase})`; $('scenebrightval').textContent=e.target.value+'%'; };
@@ -1280,7 +1470,7 @@ $('share').onclick=e=>{
    Every change autosaves (seed + all settings) to localStorage, and
    the page restores it on load — reopening the page resumes the play
    you left. A #state= link (Copy link) overrides the local save. */
-const SAVE_SLIDERS=['flow','count','turb','solos','leaddensity','octave','bassvar','bassoct','bassgate','kickden','clapden','hatden','swing','burst','tempo','scenebright',
+const SAVE_SLIDERS=['ferromagnet','ferrovisc','flow','count','turb','solos','leaddensity','octave','bassvar','bassoct','bassgate','kickden','clapden','hatden','swing','burst','tempo','scenebright',
   'kickpulses','kicksteps','kickrot','clappulses','clapsteps','claprot','hatpulses','hatsteps','hatrot'];
 const SAVE_CHECKS=['mutelead','mutebass','mutedrums','shownotes'];
 function collectSettings(){

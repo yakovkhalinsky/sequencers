@@ -25,11 +25,15 @@
   .lencell label { font-size: 10px; color: #77875f; display: flex; justify-content: space-between; gap: 4px; white-space: nowrap; }
   label { font-size: 12px; color: #9fb598; display: inline-flex; gap: 5px; align-items: center; }
   input[type="range"].wide { width: 120px; accent-color: #4ade80; }
-  #grid { padding: 14px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  .steps { display: grid; grid-template-columns: 64px repeat(16, minmax(38px, 1fr)) 52px; gap: 4px; align-items: end; min-width: 820px; }
+  #grid { padding: 14px 20px 14px 14px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .steps { display: grid; grid-template-columns: 64px repeat(16, minmax(38px, 1fr)) 72px; gap: 4px; align-items: end; min-width: 840px; }
   .rlab { font-size: 11px; color: #9fb598; text-align: right; padding-right: 6px; align-self: center;
           position: sticky; left: 0; background: #07090c; z-index: 2; }
-  .lencell { align-self: center; }
+  /* The len/gate% block spans the track's two rows (gates + gate sliders)
+     so it sits centred beside the whole track, not just the button row. */
+  .lencell { align-self: stretch; grid-row: span 2; display: flex; flex-direction: column;
+             justify-content: center; gap: 5px; padding-left: 8px; }
+  .lencell select { width: 54px; }
   .num { text-align: center; font-size: 11px; color: #77875f; padding: 2px 0; border-radius: 4px; }
   .num.beat { color: #d6e2d0; font-weight: 700; }
   .num.now { background: #4ade80; color: #0a120f; }
@@ -63,8 +67,8 @@
   /* At the 960 target and below: slightly tighter panel so all 16 steps
      fit the column with no sideways scroll at 960 itself. */
   @media (max-width: 960px) {
-    #grid { padding: 12px 10px; }
-    .steps { grid-template-columns: 52px repeat(16, minmax(34px, 1fr)) 56px; gap: 3px; min-width: 660px; }
+    #grid { padding: 12px 16px 12px 10px; }
+    .steps { grid-template-columns: 52px repeat(16, minmax(34px, 1fr)) 68px; gap: 3px; min-width: 672px; }
     .rlab { font-size: 10px; padding-right: 4px; }
     input[type="range"].pitch { height: 96px; }
     input[type="range"].pitch.bass { height: 60px; }
@@ -77,7 +81,7 @@
     body { font-size: 13px; }
     header, .bar { padding: 8px 10px; gap: 8px 12px; }
     #grid { padding: 10px 8px; }
-    .steps { grid-template-columns: 42px repeat(16, minmax(30px, 1fr)) 46px; gap: 3px; min-width: 620px; }
+    .steps { grid-template-columns: 42px repeat(16, minmax(30px, 1fr)) 60px; gap: 3px; min-width: 634px; }
     .rlab { font-size: 9.5px; padding-right: 3px; }
     .num { font-size: 10px; }
     input[type="range"].pitch { height: 84px; width: 18px; }
@@ -337,7 +341,7 @@ function trackControls(ti) {
       cell.appendChild(r);
       stepsEl.appendChild(cell); gateSliders[ti].push(r);
     }
-    stepsEl.appendChild(document.createElement('div'));
+    // no trailing cell here: the track's len/gate% block spans into this row
   });
 }
 function paintGate(ti, s) {

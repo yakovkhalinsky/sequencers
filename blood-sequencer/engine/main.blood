@@ -18,18 +18,44 @@ pub fn lcg_next(state: u32) -> u32 {
     state * 1664525 + 1013904223
 }
 
-pub fn scale_semi(degree: i32, minor: i32, idx: i32) -> i32 {
-    if minor == 1 {
-        if idx == 0 { 0 } else if idx == 1 { 2 } else if idx == 2 { 3 } else if idx == 3 { 5 } else if idx == 4 { 7 } else if idx == 5 { 8 } else { 10 }
-    } else {
-        if idx == 0 { 0 } else if idx == 1 { 2 } else if idx == 2 { 4 } else if idx == 3 { 5 } else if idx == 4 { 7 } else if idx == 5 { 9 } else { 11 }
+// Scales are a 12-bit mask over pitch classes relative to the root:
+// bit i set means semitone i is in the scale. A scale degree is an index
+// into the enabled notes: degree d sounds offsets[d % n] + 12 * (d / n),
+// where offsets are the set bits in order and n is the count of set bits.
+// Turning a note off in the panel just clears its bit — every degree
+// re-voices onto the remaining notes. Presets (see the page / README):
+// major 2741, natural minor 1453, dorian 1709, chromatic 4095, ...
+pub fn mask_count(mask: i32) -> i32 {
+    let n: i32 = 0
+    let i: i32 = 0
+    while i < 12 {
+        if (mask >> i) & 1 == 1 { n += 1 }
+        i += 1
     }
+    n
 }
 
-pub fn degree_to_midi(degree: i32, root_pc: i32, minor: i32, octave: i32) -> i32 {
+pub fn mask_offset(mask: i32, idx: i32) -> i32 {
+    // semitone of the idx-th enabled note, or -1 when idx is past the end
+    let seen: i32 = 0
+    let i: i32 = 0
+    while i < 12 {
+        if (mask >> i) & 1 == 1 {
+            if seen == idx { return i }
+            seen += 1
+        }
+        i += 1
+    }
+    -1
+}
+
+pub fn degree_to_midi(degree: i32, root_pc: i32, mask: i32, octave: i32) -> i32 {
     let base = 12 * (octave + 1) + root_pc
-    let d = if degree < 0 { 0 } else if degree > 14 { 14 } else { degree }
-    base + scale_semi(d, minor, d % 7) + 12 * (d / 7)
+    let n = mask_count(mask)
+    if n == 0 { return base + degree }   // empty mask: chromatic fallback, never in practice (panel keeps >= 1 note)
+    let d = if degree < 0 { 0 } else { degree }
+    let semi = mask_offset(mask, d % n)
+    base + (if semi < 0 { 0 } else { semi }) + 12 * (d / n)
 }
 
 pub fn gidx(bar: i32, track: i32, step: i32) -> u64 {
@@ -155,7 +181,7 @@ pub fn fill_generate(mut gates: [i32], mut notes: [i32], mut lengths: [i32], see
 //   bit0 kick, bit1 snare, bit2 hat closed, bit3 hat open, bit4 melody, bit5 bass
 //   bits 8..15 melody MIDI note, bits 16..23 melody velocity
 //   bits 24..31 bass MIDI note, bits 32..39 bass velocity
-pub fn step_events(gates: [i32], notes: [i32], lengths: [i32], bar: i32, step: i32, root_pc: i32, minor: i32, octave: i32) -> i64 {
+pub fn step_events(gates: [i32], notes: [i32], lengths: [i32], bar: i32, step: i32, root_pc: i32, mask: i32, octave: i32) -> i64 {
     let b = if bar < 0 { 0 } else if bar > 1 { 1 } else { bar }
     let st = if step < 0 { 0 } else if step > 15 { 15 } else { step }
     let e0 = eff_step(lengths, 0, st)
@@ -170,14 +196,14 @@ pub fn step_events(gates: [i32], notes: [i32], lengths: [i32], bar: i32, step: i
     if gates[gidx(b, 4, e4)] == 2 { ev = ev | 8 }
     if gates[gidx(b, 0, e0)] == 1 {
         ev = ev | 16
-        let note = degree_to_midi(notes[nidx(b, 0, e0)], root_pc, minor, octave)
+        let note = degree_to_midi(notes[nidx(b, 0, e0)], root_pc, mask, octave)
         let vel: i32 = if st % 4 == 0 { 127 } else { 104 }
         ev = ev | (note.to_i64() << 8) | (vel.to_i64() << 16)
     }
     if gates[gidx(b, 1, e1)] == 1 {
         ev = ev | 32
         let boct = if octave > 1 { octave - 1 } else { 1 }
-        let bnote = degree_to_midi(notes[nidx(b, 1, e1)], root_pc, minor, boct)
+        let bnote = degree_to_midi(notes[nidx(b, 1, e1)], root_pc, mask, boct)
         let bvel: i32 = if st % 4 == 0 { 120 } else { 100 }
         ev = ev | (bnote.to_i64() << 24) | (bvel.to_i64() << 32)
     }
@@ -201,8 +227,8 @@ pub fn seq_generate(mut gates: [i32], mut notes: [i32], mut lengths: [i32], seed
 }
 
 @export("seq_step")
-pub fn seq_step(gates: [i32], notes: [i32], lengths: [i32], bar: i32, step: i32, root_pc: i32, minor: i32, octave: i32) -> i64 {
-    step_events(gates, notes, lengths, bar, step, root_pc, minor, octave)
+pub fn seq_step(gates: [i32], notes: [i32], lengths: [i32], bar: i32, step: i32, root_pc: i32, mask: i32, octave: i32) -> i64 {
+    step_events(gates, notes, lengths, bar, step, root_pc, mask, octave)
 }
 
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -253,12 +279,24 @@ test "default bar A matches the v6 spec, bar B varies the tail" {
 }
 
 test "degree to midi" {
-    assert degree_to_midi(0, 2, 1, 3) == 50
-    assert degree_to_midi(7, 2, 1, 3) == 62
-    assert degree_to_midi(14, 2, 1, 3) == 74
-    assert degree_to_midi(2, 2, 0, 3) == 54
-    assert degree_to_midi(2, 2, 1, 3) == 53
-    assert degree_to_midi(99, 2, 1, 3) == 74
+    // masks: natural minor 1453, major 2741 (root D, octave 3 -> base 50)
+    assert degree_to_midi(0, 2, 1453, 3) == 50
+    assert degree_to_midi(7, 2, 1453, 3) == 62
+    assert degree_to_midi(14, 2, 1453, 3) == 74
+    assert degree_to_midi(2, 2, 2741, 3) == 54   // major degree 2 = +4
+    assert degree_to_midi(2, 2, 1453, 3) == 53   // minor degree 2 = +3
+}
+
+test "scale masks re-voice degrees" {
+    // dorian 1709: degree 5 = +9 (raised 6th vs natural minor's +8)
+    assert degree_to_midi(5, 2, 1709, 3) == 59
+    assert degree_to_midi(5, 2, 1453, 3) == 58
+    // minor pentatonic 1193 (5 notes): degree 4 = +10, degree 5 wraps to the octave
+    assert degree_to_midi(4, 2, 1193, 3) == 60
+    assert degree_to_midi(5, 2, 1193, 3) == 62
+    assert mask_count(2741) == 7 && mask_count(1193) == 5 && mask_count(4095) == 12
+    // turning the 3rd off natural minor (mask without bit 3): degree 2 lands on +5
+    assert degree_to_midi(2, 2, 1453 - 8, 3) == 55
 }
 
 test "step events packing, bass an octave down" {
@@ -270,12 +308,12 @@ test "step events packing, bass an octave down" {
     let ns = n.items.slice(0, 64)
     let ls = l.items.slice(0, 5)
     // step 0 bar A: kick + melody D4 (62) + bass D2 (38: octave 3-1=2, degree 0)
-    let ev0 = step_events(gs, ns, ls, 0, 0, 2, 1, 3)
+    let ev0 = step_events(gs, ns, ls, 0, 0, 2, 1453, 3)
     assert ev0 & 1 == 1 && ev0 & 16 == 16 && ev0 & 32 == 32
     assert (ev0 >> 8) & 255 == 62
     assert (ev0 >> 24) & 255 == 38
     // step 15 bar B: extra snare + closed hat + bass, no open hat
-    let evb = step_events(gs, ns, ls, 1, 15, 2, 1, 3)
+    let evb = step_events(gs, ns, ls, 1, 15, 2, 1453, 3)
     assert evb & 2 == 2 && evb & 4 == 4 && evb & 8 == 0 && evb & 32 == 32
 }
 
@@ -290,8 +328,8 @@ test "per-track lengths wrap independently" {
     let gs = g.items.slice(0, 160)
     let ns = n.items.slice(0, 64)
     let ls = l.items.slice(0, 5)
-    let ev4 = step_events(gs, ns, ls, 0, 4, 2, 1, 3)
-    let ev5 = step_events(gs, ns, ls, 0, 5, 2, 1, 3)
+    let ev4 = step_events(gs, ns, ls, 0, 4, 2, 1453, 3)
+    let ev5 = step_events(gs, ns, ls, 0, 5, 2, 1453, 3)
     assert ev4 & 1 == 1
     assert ev5 & 1 == 0
     // melody still full length at step 5

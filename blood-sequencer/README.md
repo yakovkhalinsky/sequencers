@@ -17,7 +17,10 @@ Blood core:
   sliders. Bass sounds an octave under the melody
 - Per-track loop lengths (1–16) for polymeter, and swing on the
   off-16th steps (host scheduler)
-- Key selector, major/minor toggle, octave row 1–4 (the v6 controls)
+- Key selector, octave row 1–4, and editable scales: 12 presets plus a
+  note toggle row — scales are a 12-bit pitch-class mask in the engine,
+  and switching a note off re-voices every degree onto the notes that
+  remain (sliders span two octaves of the enabled notes)
 - Defaults are the v6 bar: D minor, octave 3, 122 BPM, melody all on,
   kick 1/5/9/13, snare 5/13, hats 3/7/11/15 + open hat on 16, D3–D5 contour
 - **Generate** — a seeded pattern generator in Blood (deterministic per
@@ -38,6 +41,8 @@ Hosted at https://yakov.khalinsky.com/blood/sequencer/
   host-owned: `gates` is 2 bars × 5 tracks × 16 i32 (tracks 0 melody,
   1 bass, 2 kick, 3 snare, 4 hats), `notes` is 2 bars × 2 melodic
   tracks × 16 i32 scale degrees, `lengths` is 5 i32 loop lengths.
+  `seq_step` also takes the scale as a 12-bit mask (bit i = semitone i
+  enabled); a degree indexes the enabled notes, wrapping octaves.
   `seq_step` returns one packed i64 per step (gate bits + melody and
   bass MIDI notes + velocities), with each track's step wrapped by
   its own length.
@@ -52,6 +57,7 @@ cd ../web && python3 -m http.server 8077
 # open http://localhost:8077/
 ```
 
-Status: v2 (1 Jan 2027). Engine tests: 5 passing (v6 default pattern
-+ bar B tail, degree→MIDI mapping incl. clamping, i64 event packing
+Status: v4 (1 Jan 2027). Engine tests: 6 passing (v6 default pattern
++ bar B tail, degree→MIDI mapping, scale-mask re-voicing incl.
+pentatonic octave wrap and note-off behaviour, i64 event packing
 with bass, per-track length wrapping, generator determinism/range).

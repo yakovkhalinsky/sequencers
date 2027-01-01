@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Blood Sequencer v3 — the DROID v6 pattern, in Blood</title>
+<title>Blood Sequencer v4 — the DROID v6 pattern, in Blood</title>
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; background: #07090c; color: #d6e2d0; font: 14px/1.45 ui-monospace, Menlo, Consolas, monospace; }
@@ -47,6 +47,11 @@
   .gate.hat.on { background: #2b5f9e; border-color: #6db3ff; }
   .gate.hat.open { background: #7a3aa0; border-color: #c58aff; }
   .gate.now { box-shadow: 0 0 0 2px #eafff0 inset; }
+  #scalebtns { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+  .scbtn { min-width: 44px; padding: 4px 6px; font-size: 12px; background: #14532d; border-color: #4ade80; color: #eafff0; }
+  .scbtn small { display: block; font-size: 9.5px; color: #9ecbff; }
+  .scbtn.off { background: #10150f; border-color: #2c3a2a; color: #5c6b58; }
+  .scbtn.off small { color: #44543f; }
   #stats { padding: 6px 14px; background: #0d1117; border-top: 1px solid #223; font-size: 12.5px; white-space: pre-wrap; }
   #stats b { color: #ffd479; font-weight: 600; }
   #err { color: #ff8a80; padding: 0 14px; }
@@ -54,8 +59,8 @@
 </head>
 <body>
 <header>
-  <h1>BLOOD SEQUENCER v3</h1>
-  <span class="sub">The DROID v6 pattern model with the engine written in Blood → WebAssembly (9.9 KB): two bars (A + alternative), melody + bass, per-track lengths and gate lengths, swing. The page is only the panel — pattern state lives in wasm memory and Blood decides every step.
+  <h1>BLOOD SEQUENCER v4</h1>
+  <span class="sub">The DROID v6 pattern model with the engine written in Blood → WebAssembly (11 KB): two bars (A + alternative), melody + bass, per-track lengths and gate lengths, swing, and editable scales — pick a preset or switch individual notes off. The page is only the panel — pattern state lives in wasm memory and Blood decides every step.
   · <a href="/blood/zombies/" style="color:#8a9a85">zombies</a> · <a href="/" style="color:#8a9a85">yakov.khalinsky.com</a></span>
 </header>
 
@@ -71,7 +76,23 @@
       <option value="9">A</option><option value="10">A#</option><option value="11">B</option>
     </select>
   </label>
-  <label><input type="checkbox" id="minor" checked> Minor (off = major)</label>
+  <label>Scale
+    <select id="scale">
+      <option value="2741">Major</option>
+      <option value="1453" selected>Natural Minor</option>
+      <option value="1709">Dorian</option>
+      <option value="1451">Phrygian</option>
+      <option value="2773">Lydian</option>
+      <option value="1717">Mixolydian</option>
+      <option value="2477">Harmonic Minor</option>
+      <option value="2733">Melodic Minor</option>
+      <option value="661">Major Pentatonic</option>
+      <option value="1193">Minor Pentatonic</option>
+      <option value="1257">Blues</option>
+      <option value="4095">Chromatic</option>
+      <option value="custom">Custom</option>
+    </select>
+  </label>
   <label>Octave
     <select id="octave">
       <option value="1">1</option><option value="2">2</option><option value="3" selected>3</option><option value="4">4</option>
@@ -92,6 +113,12 @@
   <span class="sub">Melody ch 1 · bass ch 2 · kit ch 10 (36/38/42/46) · MIDI clock + start/stop.</span>
 </div>
 
+<div class="bar" id="scalebar">
+  <label>Scale notes (click to turn off/on — degrees re-voice onto what remains)</label>
+  <span id="scalebtns"></span>
+  <span class="sub" id="scaleread"></span>
+</div>
+
 <div id="grid"><div class="steps" id="steps"></div></div>
 <div id="stats">loading wasm…</div>
 <div id="err"></div>
@@ -103,7 +130,7 @@ const errEl = document.getElementById('err');
 // ---------- Blood/WebAssembly engine ----------
 let inst;
 try {
-  const res = await fetch('seq.wasm?v=2');
+  const res = await fetch('seq.wasm?v=3');
   if (!res.ok) throw new Error('could not load seq.wasm (HTTP ' + res.status + ') — serve this folder over http, file:// will not work');
   const { instance } = await WebAssembly.instantiate(await res.arrayBuffer(), {});
   inst = instance.exports;
@@ -132,23 +159,33 @@ if (lengths[0] !== 16 || gates[112] !== 1) {
 }
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-const MAJ = [0, 2, 4, 5, 7, 9, 11], MIN = [0, 2, 3, 5, 7, 8, 10];
 const $ = id => document.getElementById(id);
+// Scale = 12-bit mask over pitch classes relative to the root (bit i = semitone i).
+// A degree indexes the enabled notes: offsets[d % n] + 12 * floor(d / n).
+let mask = 1453;   // natural minor
+const maskOffsets = () => {
+  const out = [];
+  for (let i = 0; i < 12; i++) if ((mask >> i) & 1) out.push(i);
+  return out;
+};
 const settings = () => ({
   root: parseInt($('root').value, 10),
-  minor: $('minor').checked ? 1 : 0,
+  mask,
   octave: parseInt($('octave').value, 10),
 });
 function degreeName(d, bass) {
-  const { root, minor, octave } = settings();
+  const { root, octave } = settings();
   const oct = bass ? Math.max(1, octave - 1) : octave;
-  const scale = minor ? MIN : MAJ;
-  const midi = 12 * (oct + 1) + root + scale[d % 7] + 12 * Math.floor(d / 7);
+  const offs = maskOffsets();
+  const n = offs.length || 12;
+  const semi = offs.length ? offs[d % n] : d % 12;
+  const midi = 12 * (oct + 1) + root + semi + 12 * Math.floor(d / n);
   return NOTE_NAMES[midi % 12] + (Math.floor(midi / 12) - 1);
 }
+const sliderMax = () => Math.min(14, Math.max(1, maskOffsets().length * 2 - 1));
 function stepEvents(bar, step) {
-  const { root, minor, octave } = settings();
-  return inst.seq_step(gp, NG, np, NN, lp, NL, bar, step, root, minor, octave); // BigInt
+  const { root, mask: m, octave } = settings();
+  return inst.seq_step(gp, NG, np, NN, lp, NL, bar, step, root, m, octave); // BigInt
 }
 const bit = (ev, n) => Number((ev >> BigInt(n)) & 1n);
 const byteAt = (ev, n) => Number((ev >> BigInt(n)) & 255n);
@@ -259,6 +296,7 @@ function paintAll() {
   for (let ti = 0; ti < 5; ti++) for (let s = 0; s < 16; s++) paintGate(ti, s);
   for (let mt = 0; mt < 2; mt++) for (let s = 0; s < 16; s++) {
     const v = notes[editBar * 32 + mt * 16 + s];
+    sliderRows[mt][s].max = sliderMax();
     sliderRows[mt][s].value = v;
     noteRows[mt][s].textContent = degreeName(v, mt === 1);
   }
@@ -271,16 +309,52 @@ function paintAll() {
 function setEditBar(b) { editBar = b; paintAll(); }
 $('tabA').addEventListener('click', () => setEditBar(0));
 $('tabB').addEventListener('click', () => setEditBar(1));
-['root', 'minor', 'octave'].forEach(id => $(id).addEventListener('change', () => {
+function refreshNoteLabels() {
   for (let mt = 0; mt < 2; mt++) for (let s = 0; s < 16; s++)
     noteRows[mt][s].textContent = degreeName(notes[editBar * 32 + mt * 16 + s], mt === 1);
-}));
+}
+['root', 'octave'].forEach(id => $(id).addEventListener('change', () => { refreshNoteLabels(); paintScale(); }));
+
+// ---------- scale editor ----------
+const DEGREE_LABELS = ['1', '♭2', '2', '♭3', '3', '4', '♭5', '5', '♭6', '6', '♭7', '7'];
+const scaleBtns = [];
+{
+  const wrap = $('scalebtns');
+  for (let i = 0; i < 12; i++) {
+    const b = document.createElement('button');
+    b.className = 'scbtn';
+    b.addEventListener('click', () => {
+      const nm = mask ^ (1 << i);
+      if (nm === 0) return;            // keep at least one note in the scale
+      mask = nm;
+      $('scale').value = 'custom';
+      paintScale(); paintAll();
+    });
+    wrap.appendChild(b); scaleBtns.push(b);
+  }
+}
+function paintScale() {
+  const root = parseInt($('root').value, 10);
+  const offs = maskOffsets();
+  scaleBtns.forEach((b, i) => {
+    const on = (mask >> i) & 1;
+    b.classList.toggle('off', !on);
+    b.innerHTML = NOTE_NAMES[(root + i) % 12] + '<small>' + DEGREE_LABELS[i] + (on ? '' : ' · off') + '</small>';
+  });
+  $('scaleread').textContent = offs.length + ' notes: ' + offs.map(o => NOTE_NAMES[(root + o) % 12]).join(' ');
+  sliderRows.forEach(row => row.forEach(r => { r.max = sliderMax(); }));
+}
+$('scale').addEventListener('change', () => {
+  const v = $('scale').value;
+  if (v !== 'custom') { mask = parseInt(v, 10); paintScale(); paintAll(); }
+});
 $('default').addEventListener('click', () => {
   inst.seq_default(gp, NG, np, NN, lp, NL);
   GATE_DEFAULTS.forEach((v, ti) => { glens[ti] = v; });
   paintAll();
 });
 $('generate').addEventListener('click', () => { inst.seq_generate(gp, NG, np, NN, lp, NL, (Date.now() & 0xffffff) >>> 0); paintAll(); });
+paintScale();
 paintAll();
 
 // ---------- WebAudio voices ----------
@@ -466,9 +540,9 @@ $('play').addEventListener('click', async () => {
 });
 
 statsEl.innerHTML =
-  `engine <b>Blood → WebAssembly, 9.9 KB</b> · two bars × five tracks in wasm memory; the panel edits it live\n` +
-  `Bar A is the v6 bar (D minor, octave 3, 122 BPM). Bar B is its alternative: same head, varied tail, extra snare pickup. ` +
-  `Bass sits an octave under the melody (MIDI ch 2). Each track has its own loop length and gate length (gate% of the step, right-hand column); swing leans the off-16ths back.`;
+  `engine <b>Blood → WebAssembly, 10.5 KB</b> · two bars × five tracks in wasm memory; the panel edits it live\n` +
+  `Bar A is the v6 bar (D natural minor, octave 3, 122 BPM). Bar B is its alternative: same head, varied tail, extra snare pickup. ` +
+  `Bass sits an octave under the melody (MIDI ch 2). Scales are a 12-bit mask in the engine: presets, or click scale notes off and every degree re-voices onto the notes that remain (sliders span two octaves of the enabled notes). Each track has its own loop length and gate length; swing leans the off-16ths back.`;
 </script>
 </body>
 </html>

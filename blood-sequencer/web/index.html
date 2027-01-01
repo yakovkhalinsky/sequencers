@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Blood Sequencer v4 — the DROID v6 pattern, in Blood</title>
+<title>Blood Sequencer v5 — the DROID v6 pattern, in Blood</title>
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; background: #07090c; color: #d6e2d0; font: 14px/1.45 ui-monospace, Menlo, Consolas, monospace; }
@@ -52,6 +52,7 @@
   .scbtn small { display: block; font-size: 9.5px; color: #9ecbff; }
   .scbtn.off { background: #10150f; border-color: #2c3a2a; color: #5c6b58; }
   .scbtn.off small { color: #44543f; }
+  input[type="range"].gslide { width: 100%; height: 14px; margin: 0; cursor: ew-resize; }
   #stats { padding: 6px 14px; background: #0d1117; border-top: 1px solid #223; font-size: 12.5px; white-space: pre-wrap; }
   #stats b { color: #ffd479; font-weight: 600; }
   #err { color: #ff8a80; padding: 0 14px; }
@@ -59,8 +60,8 @@
 </head>
 <body>
 <header>
-  <h1>BLOOD SEQUENCER v4</h1>
-  <span class="sub">The DROID v6 pattern model with the engine written in Blood → WebAssembly (11 KB): two bars (A + alternative), melody + bass, per-track lengths and gate lengths, swing, and editable scales — pick a preset or switch individual notes off. The page is only the panel — pattern state lives in wasm memory and Blood decides every step.
+  <h1>BLOOD SEQUENCER v5</h1>
+  <span class="sub">The DROID v6 pattern model with the engine written in Blood → WebAssembly (12 KB): two bars (A + alternative), melody + bass, per-track lengths, per-step gate lengths (the small slider under every step), swing, and editable scales. The page is only the panel — pattern state lives in wasm memory and Blood decides every step.
   · <a href="/blood/zombies/" style="color:#8a9a85">zombies</a> · <a href="/" style="color:#8a9a85">yakov.khalinsky.com</a></span>
 </header>
 
@@ -130,7 +131,7 @@ const errEl = document.getElementById('err');
 // ---------- Blood/WebAssembly engine ----------
 let inst;
 try {
-  const res = await fetch('seq.wasm?v=3');
+  const res = await fetch('seq.wasm?v=4');
   if (!res.ok) throw new Error('could not load seq.wasm (HTTP ' + res.status + ') — serve this folder over http, file:// will not work');
   const { instance } = await WebAssembly.instantiate(await res.arrayBuffer(), {});
   inst = instance.exports;
@@ -143,17 +144,19 @@ const NG = 160, NN = 64, NL = 5;
 const gp = inst.blood_alloc(NG * 4, 4) >>> 0;
 const np = inst.blood_alloc(NN * 4, 4) >>> 0;
 const lp = inst.blood_alloc(NL * 4, 4) >>> 0;
-if (!gp || !np || !lp) throw new Error('wasm out of memory');
+const xp = inst.blood_alloc(NG * 4, 4) >>> 0;   // per-step gate lengths, same layout as gates
+if (!gp || !np || !lp || !xp) throw new Error('wasm out of memory');
 const memViews = () => {
   const f = new Int32Array(inst.memory.buffer);
   return {
     gates: f.subarray(gp / 4, gp / 4 + NG),
     notes: f.subarray(np / 4, np / 4 + NN),
     lengths: f.subarray(lp / 4, lp / 4 + NL),
+    glens: f.subarray(xp / 4, xp / 4 + NG),
   };
 };
-let { gates, notes, lengths } = memViews();
-inst.seq_default(gp, NG, np, NN, lp, NL);
+let { gates, notes, lengths, glens } = memViews();
+inst.seq_default(gp, NG, np, NN, lp, NL, xp, NG);
 if (lengths[0] !== 16 || gates[112] !== 1) {
   errEl.textContent = 'The sequencer engine did not initialise as expected — this is usually a stale cached seq.wasm. Hard-reload the page (Ctrl/Cmd+Shift+R).';
 }
@@ -203,11 +206,12 @@ const stepsEl = $('steps');
 const numCells = [], lenSelects = [], gateSelects = [];
 const sliderRows = [[], []], noteRows = [[], []];
 const gateBtns = [[], [], [], [], []];
-// Per-track gate length, % of the step (host performance control, like swing:
-// it shapes timing, not events, so it lives in the scheduler, not the engine).
-const GATE_DEFAULTS = [90, 90, 50, 50, 40];   // melody, bass, kick, snare, hats
-const glens = GATE_DEFAULTS.slice();
+// Gate lengths are per step (the glens buffer in wasm, same layout as gates).
+// The gate% dropdown on each track is a bulk control: it sets all 32 steps
+// of that track (both bars) at once; the small sliders then tweak per step.
 const GATE_OPTS = [10, 25, 40, 50, 65, 75, 90, 100];
+const gateSliders = [[], [], [], [], []];
+const TRACK_COLORS = ['#4ade80', '#6db3ff', '#ff6b5e', '#ffd479', '#6db3ff'];
 function trackControls(ti) {
   const cell = document.createElement('div');
   cell.className = 'lencell';
@@ -230,8 +234,11 @@ function trackControls(ti) {
   };
   lenSelects[ti] = mk('len', Array.from({ length: 16 }, (_, i) => i + 1), lengths[ti],
     TRACKS[ti].label + ' loop length', v => { lengths[ti] = v; paintDims(); });
-  gateSelects[ti] = mk('gate%', GATE_OPTS, glens[ti],
-    TRACKS[ti].label + ' gate length (% of step)', v => { glens[ti] = v; });
+  gateSelects[ti] = mk('gate%', GATE_OPTS, glens[ti * 16],
+    TRACKS[ti].label + ' gate length for ALL steps (% of step)', v => {
+      for (let b = 0; b < 2; b++) for (let s = 0; s < 16; s++) glens[b * 80 + ti * 16 + s] = v;
+      paintGateSliders();
+    });
   return cell;
 }
 {
@@ -276,6 +283,21 @@ function trackControls(ti) {
       stepsEl.appendChild(b); gateBtns[ti].push(b);
     }
     stepsEl.appendChild(trackControls(ti));
+    // per-step gate length row: a small horizontal slider under each step
+    const gl = document.createElement('div'); gl.className = 'rlab'; gl.textContent = 'gate';
+    gl.style.fontSize = '9.5px';
+    stepsEl.appendChild(gl);
+    for (let s = 0; s < 16; s++) {
+      const cell = document.createElement('div');
+      const r = document.createElement('input');
+      r.type = 'range'; r.className = 'gslide'; r.min = 5; r.max = 100; r.step = 5;
+      r.style.accentColor = TRACK_COLORS[ti];
+      r.title = tr.label + ' step ' + (s + 1) + ' gate length (% of step)';
+      r.addEventListener('input', () => { glens[editBar * 80 + ti * 16 + s] = parseInt(r.value, 10); });
+      cell.appendChild(r);
+      stepsEl.appendChild(cell); gateSliders[ti].push(r);
+    }
+    stepsEl.appendChild(document.createElement('div'));
   });
 }
 function paintGate(ti, s) {
@@ -284,9 +306,16 @@ function paintGate(ti, s) {
   b.classList.toggle('on', v === 1);
   b.classList.toggle('open', ti === 4 && v === 2);
 }
+function paintGateSliders() {
+  for (let ti = 0; ti < 5; ti++) for (let s = 0; s < 16; s++)
+    gateSliders[ti][s].value = glens[editBar * 80 + ti * 16 + s];
+}
 function paintDims() {
   for (let ti = 0; ti < 5; ti++) {
-    for (let s = 0; s < 16; s++) gateBtns[ti][s].classList.toggle('dim', s >= lengths[ti]);
+    for (let s = 0; s < 16; s++) {
+      gateBtns[ti][s].classList.toggle('dim', s >= lengths[ti]);
+      gateSliders[ti][s].parentElement.classList.toggle('dim', s >= lengths[ti]);
+    }
   }
   sliderRows.forEach((row, mt) => row.forEach((r, s) => {
     r.parentElement.classList.toggle('dim', s >= lengths[mt]);
@@ -301,7 +330,15 @@ function paintAll() {
     noteRows[mt][s].textContent = degreeName(v, mt === 1);
   }
   lenSelects.forEach((sel, ti) => { if (sel) sel.value = lengths[ti]; });
-  gateSelects.forEach((sel, ti) => { if (sel) sel.value = glens[ti]; });
+  gateSelects.forEach((sel, ti) => {
+    if (!sel) return;
+    const v0 = glens[ti * 16];
+    let uniform = true;
+    for (let b = 0; b < 2 && uniform; b++) for (let s = 0; s < 16; s++)
+      if (glens[b * 80 + ti * 16 + s] !== v0) { uniform = false; break; }
+    sel.value = uniform ? v0 : '';
+  });
+  paintGateSliders();
   paintDims();
   $('tabA').classList.toggle('on', editBar === 0);
   $('tabB').classList.toggle('on', editBar === 1);
@@ -349,11 +386,10 @@ $('scale').addEventListener('change', () => {
   if (v !== 'custom') { mask = parseInt(v, 10); paintScale(); paintAll(); }
 });
 $('default').addEventListener('click', () => {
-  inst.seq_default(gp, NG, np, NN, lp, NL);
-  GATE_DEFAULTS.forEach((v, ti) => { glens[ti] = v; });
+  inst.seq_default(gp, NG, np, NN, lp, NL, xp, NG);
   paintAll();
 });
-$('generate').addEventListener('click', () => { inst.seq_generate(gp, NG, np, NN, lp, NL, (Date.now() & 0xffffff) >>> 0); paintAll(); });
+$('generate').addEventListener('click', () => { inst.seq_generate(gp, NG, np, NN, lp, NL, xp, NG, (Date.now() & 0xffffff) >>> 0); paintAll(); });
 paintScale();
 paintAll();
 
@@ -472,8 +508,9 @@ function midiSend(bytes, atCtxTime) {
   const ts = performance.now() + Math.max(0, (atCtxTime - actx.currentTime) * 1000);
   midiOut.send(bytes, ts);
 }
-function midiStep(ev, t, sd) {
-  const goff = ti => Math.max(0.012, sd * glens[ti] / 100);
+const stepGate = (ti, bar, step) => glens[bar * 80 + ti * 16 + (step % lengths[ti])];
+function midiStep(ev, t, sd, bar, step) {
+  const goff = ti => Math.max(0.012, sd * stepGate(ti, bar, step) / 100);
   if (bit(ev, 4)) { const n = byteAt(ev, 8), v = byteAt(ev, 16); midiSend([0x90, n, v], t); midiSend([0x80, n, 0], t + goff(0)); }
   if (bit(ev, 5)) { const n = byteAt(ev, 24), v = byteAt(ev, 32); midiSend([0x91, n, v], t); midiSend([0x81, n, 0], t + goff(1)); }
   if (bit(ev, 0)) { midiSend([0x99, 36, 110], t); midiSend([0x89, 36, 0], t + goff(2)); }
@@ -498,9 +535,9 @@ function scheduleStep(step, bar, t) {
   if (bit(ev, 1)) snare(tt);
   if (bit(ev, 2)) hat(tt, false);
   if (bit(ev, 3)) hat(tt, true);
-  if (bit(ev, 4)) lead(tt, byteAt(ev, 8), byteAt(ev, 16), Math.max(0.03, sd * glens[0] / 100));
-  if (bit(ev, 5)) bass(tt, byteAt(ev, 24), byteAt(ev, 32), Math.max(0.03, sd * glens[1] / 100));
-  midiStep(ev, tt, sd);
+  if (bit(ev, 4)) lead(tt, byteAt(ev, 8), byteAt(ev, 16), Math.max(0.03, sd * stepGate(0, bar, step) / 100));
+  if (bit(ev, 5)) bass(tt, byteAt(ev, 24), byteAt(ev, 32), Math.max(0.03, sd * stepGate(1, bar, step) / 100));
+  midiStep(ev, tt, sd, bar, step);
   drawQueue.push({ step, bar, time: tt });
 }
 function scheduler() {
@@ -550,9 +587,9 @@ $('play').addEventListener('click', async () => {
 });
 
 statsEl.innerHTML =
-  `engine <b>Blood → WebAssembly, 10.5 KB</b> · two bars × five tracks in wasm memory; the panel edits it live\n` +
+  `engine <b>Blood → WebAssembly, 12 KB</b> · two bars × five tracks in wasm memory; the panel edits it live\n` +
   `Bar A is the v6 bar (D natural minor, octave 3, 122 BPM). Bar B is its alternative: same head, varied tail, extra snare pickup. ` +
-  `Bass sits an octave under the melody (MIDI ch 2). Scales are a 12-bit mask in the engine: presets, or click scale notes off and every degree re-voices onto the notes that remain (sliders span two octaves of the enabled notes). Each track has its own loop length and gate length; swing leans the off-16ths back.`;
+  `Bass sits an octave under the melody (MIDI ch 2). Scales are a 12-bit mask in the engine: presets, or click scale notes off and every degree re-voices onto the notes that remain (sliders span two octaves of the enabled notes). Each track has its own loop length; gate length is per step (small sliders, gate% dropdown sets a whole track at once); swing leans the off-16ths back.`;
 </script>
 </body>
 </html>

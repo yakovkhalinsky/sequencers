@@ -10,6 +10,11 @@ namespace bloodseq
 //            Index = bar*32 + mtrack*16 + step (mtrack 0 melody, 1 bass).
 //   lengths: [i32] 5 = loop length per track, 1..16. A track's effective
 //            step is step % length, so tracks polymeter against each other.
+//   glens:   [i32] 160, same layout as gates = per-step gate length,
+//            percent of the step (5..100). Timing is the host scheduler's
+//            job (like swing), so step() does not read glens — the host
+//            reads them with the same effective-step rule. default and
+//            generate initialise them to the per-track defaults.
 // The engine is stateless: default/generate fill the buffers, step() reads them.
 // Swing lives in the host scheduler (it is a timing offset, not an event).
 
@@ -66,13 +71,31 @@ pub fn nidx(bar: i32, mtrack: i32, step: i32) -> u64 {
     (bar * 32 + mtrack * 16 + step).to_u64()
 }
 
-pub fn fill_default(mut gates: [i32], mut notes: [i32], mut lengths: [i32]) {
+pub fn track_gate_default(track: i32) -> i32 {
+    if track == 0 { 90 } else if track == 1 { 90 } else if track == 2 { 50 } else if track == 3 { 50 } else { 40 }
+}
+
+pub fn fill_glens(mut glens: [i32]) {
+    let b: i32 = 0
+    while b < 2 {
+        let t: i32 = 0
+        while t < 5 {
+            let s: i32 = 0
+            while s < 16 { glens[gidx(b, t, s)] = track_gate_default(t); s += 1 }
+            t += 1
+        }
+        b += 1
+    }
+}
+
+pub fn fill_default(mut gates: [i32], mut notes: [i32], mut lengths: [i32], mut glens: [i32]) {
     let i: u64 = 0
     while i < 160 { gates[i] = 0; i += 1 }
     let j: u64 = 0
     while j < 64 { notes[j] = 0; j += 1 }
     let t: u64 = 0
     while t < 5 { lengths[t] = 16; t += 1 }
+    fill_glens(mut glens)
 
     // ---- bar A: the v6 bar ----
     let s: u64 = 0
@@ -104,7 +127,7 @@ pub fn fill_default(mut gates: [i32], mut notes: [i32], mut lengths: [i32]) {
     gates[gidx(1, 1, 14)] = 0; gates[gidx(1, 1, 15)] = 1; notes[nidx(1, 1, 15)] = 0  // bass lands on the 1
 }
 
-pub fn fill_generate(mut gates: [i32], mut notes: [i32], mut lengths: [i32], seed: u32) {
+pub fn fill_generate(mut gates: [i32], mut notes: [i32], mut lengths: [i32], mut glens: [i32], seed: u32) {
     let state = if seed == 0 { 987654321 } else { seed }
     let i: u64 = 0
     while i < 160 { gates[i] = 0; i += 1 }
@@ -112,6 +135,7 @@ pub fn fill_generate(mut gates: [i32], mut notes: [i32], mut lengths: [i32], see
     while j < 64 { notes[j] = 0; j += 1 }
     let t: u64 = 0
     while t < 5 { lengths[t] = 16; t += 1 }
+    fill_glens(mut glens)
 
     // bar A drums
     let s: u64 = 0
@@ -217,13 +241,13 @@ pub fn eff_step(lengths: [i32], track: i32, step: i32) -> i32 {
 }
 
 @export("seq_default")
-pub fn seq_default(mut gates: [i32], mut notes: [i32], mut lengths: [i32]) {
-    fill_default(mut gates, mut notes, mut lengths)
+pub fn seq_default(mut gates: [i32], mut notes: [i32], mut lengths: [i32], mut glens: [i32]) {
+    fill_default(mut gates, mut notes, mut lengths, mut glens)
 }
 
 @export("seq_generate")
-pub fn seq_generate(mut gates: [i32], mut notes: [i32], mut lengths: [i32], seed: u32) {
-    fill_generate(mut gates, mut notes, mut lengths, seed)
+pub fn seq_generate(mut gates: [i32], mut notes: [i32], mut lengths: [i32], mut glens: [i32], seed: u32) {
+    fill_generate(mut gates, mut notes, mut lengths, mut glens, seed)
 }
 
 @export("seq_step")
@@ -262,7 +286,8 @@ test "default bar A matches the v6 spec, bar B varies the tail" {
     let g = make_gates()
     let n = make_notes()
     let l = make_lengths()
-    fill_default(mut g.items.slice_mut(0, 160), mut n.items.slice_mut(0, 64), mut l.items.slice_mut(0, 5))
+    let gl = make_gates()
+    fill_default(mut g.items.slice_mut(0, 160), mut n.items.slice_mut(0, 64), mut l.items.slice_mut(0, 5), mut gl.items.slice_mut(0, 160))
     let gs = g.items.slice(0, 160)
     let ns = n.items.slice(0, 64)
     assert gs[gidx(0, 0, 0)] == 1 && gs[gidx(0, 0, 15)] == 1
@@ -276,6 +301,9 @@ test "default bar A matches the v6 spec, bar B varies the tail" {
     assert ns[nidx(1, 0, 0)] == 7 && ns[nidx(1, 0, 15)] == 12 && ns[nidx(0, 0, 15)] == 7
     assert gs[gidx(1, 3, 15)] == 1 && gs[gidx(1, 4, 15)] == 1 && gs[gidx(1, 1, 15)] == 1
     assert l[0] == 16 && l[4] == 16
+    // per-step gate lengths initialised to the per-track defaults, both bars
+    assert gl[gidx(0, 0, 3)] == 90 && gl[gidx(1, 1, 15)] == 90
+    assert gl[gidx(0, 2, 0)] == 50 && gl[gidx(0, 3, 9)] == 50 && gl[gidx(1, 4, 2)] == 40
 }
 
 test "degree to midi" {
@@ -303,7 +331,8 @@ test "step events packing, bass an octave down" {
     let g = make_gates()
     let n = make_notes()
     let l = make_lengths()
-    fill_default(mut g.items.slice_mut(0, 160), mut n.items.slice_mut(0, 64), mut l.items.slice_mut(0, 5))
+    let gl = make_gates()
+    fill_default(mut g.items.slice_mut(0, 160), mut n.items.slice_mut(0, 64), mut l.items.slice_mut(0, 5), mut gl.items.slice_mut(0, 160))
     let gs = g.items.slice(0, 160)
     let ns = n.items.slice(0, 64)
     let ls = l.items.slice(0, 5)
@@ -321,7 +350,8 @@ test "per-track lengths wrap independently" {
     let g = make_gates()
     let n = make_notes()
     let l = make_lengths()
-    fill_default(mut g.items.slice_mut(0, 160), mut n.items.slice_mut(0, 64), mut l.items.slice_mut(0, 5))
+    let gl = make_gates()
+    fill_default(mut g.items.slice_mut(0, 160), mut n.items.slice_mut(0, 64), mut l.items.slice_mut(0, 5), mut gl.items.slice_mut(0, 160))
     // kick length 4: step 4 plays kick step 0 (on), step 5 plays kick step 1 (off)
     let lm = l.items.slice_mut(0, 5)
     lm[2] = 4
@@ -340,11 +370,13 @@ test "generate is deterministic, bass in range, bars differ" {
     let g1 = make_gates()
     let n1 = make_notes()
     let l1 = make_lengths()
+    let gl1 = make_gates()
     let g2 = make_gates()
     let n2 = make_notes()
     let l2 = make_lengths()
-    fill_generate(mut g1.items.slice_mut(0, 160), mut n1.items.slice_mut(0, 64), mut l1.items.slice_mut(0, 5), 42)
-    fill_generate(mut g2.items.slice_mut(0, 160), mut n2.items.slice_mut(0, 64), mut l2.items.slice_mut(0, 5), 42)
+    let gl2 = make_gates()
+    fill_generate(mut g1.items.slice_mut(0, 160), mut n1.items.slice_mut(0, 64), mut l1.items.slice_mut(0, 5), mut gl1.items.slice_mut(0, 160), 42)
+    fill_generate(mut g2.items.slice_mut(0, 160), mut n2.items.slice_mut(0, 64), mut l2.items.slice_mut(0, 5), mut gl2.items.slice_mut(0, 160), 42)
     assert g1[gidx(0, 2, 0)] == 1 && g1[gidx(0, 3, 4)] == 1 && g1[gidx(0, 1, 0)] == 1
     let k: u64 = 0
     while k < 160 { assert g1[k] == g2[k]; k += 1 }

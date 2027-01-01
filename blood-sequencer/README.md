@@ -17,6 +17,9 @@ Blood core:
   sliders. Bass sounds an octave under the melody
 - Per-track loop lengths (1–16) for polymeter, and swing on the
   off-16th steps (host scheduler)
+- Per-step gate lengths: a small horizontal slider under every step
+  (5–100% of the step), stored in wasm with the pattern; the per-track
+  gate% dropdown sets a whole track at once
 - Key selector, octave row 1–4, and editable scales: 12 presets plus a
   note toggle row — scales are a 12-bit pitch-class mask in the engine,
   and switching a note off re-voices every degree onto the notes that
@@ -40,7 +43,8 @@ Hosted at https://yakov.khalinsky.com/blood/sequencer/
   Exports `seq_default`, `seq_generate`, `seq_step`. Buffers are
   host-owned: `gates` is 2 bars × 5 tracks × 16 i32 (tracks 0 melody,
   1 bass, 2 kick, 3 snare, 4 hats), `notes` is 2 bars × 2 melodic
-  tracks × 16 i32 scale degrees, `lengths` is 5 i32 loop lengths.
+  tracks × 16 i32 scale degrees, `lengths` is 5 i32 loop lengths,
+  `glens` is a gates-layout buffer of per-step gate-length percents.
   `seq_step` also takes the scale as a 12-bit mask (bit i = semitone i
   enabled); a degree indexes the enabled notes, wrapping octaves.
   `seq_step` returns one packed i64 per step (gate bits + melody and
@@ -57,7 +61,7 @@ cd ../web && python3 -m http.server 8077
 # open http://localhost:8077/
 ```
 
-Status: v4 (1 Jan 2027). Engine tests: 6 passing (v6 default pattern
+Status: v5 (1 Jan 2027). Engine tests: 6 passing (v6 default pattern
 + bar B tail, degree→MIDI mapping, scale-mask re-voicing incl.
 pentatonic octave wrap and note-off behaviour, i64 event packing
 with bass, per-track length wrapping, generator determinism/range).

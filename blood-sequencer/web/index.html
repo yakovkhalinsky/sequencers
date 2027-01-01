@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Blood Sequencer — the DROID v6 pattern, in Blood</title>
+<title>Blood Sequencer v2 — the DROID v6 pattern, in Blood</title>
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; background: #07090c; color: #d6e2d0; font: 14px/1.45 ui-monospace, Menlo, Consolas, monospace; }
@@ -15,12 +15,15 @@
   button:hover { background: #1f2d1e; }
   button.on { background: #14532d; border-color: #4ade80; color: #eafff0; }
   button.play { font-weight: 700; min-width: 96px; }
+  button.bartab.playing { border-color: #ffd479; color: #ffd479; }
   select { background: #182118; color: #cfe6c5; border: 1px solid #35502f; padding: 4px 6px; border-radius: 6px; font: inherit; }
+  select.len { padding: 1px 3px; font-size: 11.5px; }
   label { font-size: 12px; color: #9fb598; display: inline-flex; gap: 5px; align-items: center; }
-  input[type="range"].bpm { width: 130px; accent-color: #4ade80; }
+  input[type="range"].wide { width: 120px; accent-color: #4ade80; }
   #grid { padding: 14px; overflow-x: auto; }
-  .steps { display: grid; grid-template-columns: 64px repeat(16, minmax(38px, 1fr)); gap: 4px; align-items: end; min-width: 760px; }
+  .steps { display: grid; grid-template-columns: 64px repeat(16, minmax(38px, 1fr)) 52px; gap: 4px; align-items: end; min-width: 820px; }
   .rlab { font-size: 11px; color: #9fb598; text-align: right; padding-right: 6px; align-self: center; }
+  .lencell { align-self: center; }
   .num { text-align: center; font-size: 11px; color: #77875f; padding: 2px 0; border-radius: 4px; }
   .num.beat { color: #d6e2d0; font-weight: 700; }
   .num.now { background: #4ade80; color: #0a120f; }
@@ -29,10 +32,14 @@
     writing-mode: vertical-lr; direction: rtl;
     width: 22px; height: 118px; accent-color: #4ade80; cursor: ns-resize;
   }
+  input[type="range"].pitch.bass { height: 74px; accent-color: #6db3ff; }
   .note { font-size: 10.5px; color: #ffd479; min-height: 14px; }
-  .gate { height: 30px; border-radius: 6px; border: 1px solid #2c3a2a; background: #10150f; cursor: pointer; padding: 0; }
+  .note.bassn { color: #9ecbff; }
+  .dim { opacity: 0.28; }
+  .gate { height: 30px; border-radius: 6px; border: 1px solid #2c3a2a; background: #10150f; cursor: pointer; padding: 0; width: 100%; }
   .gate:hover { border-color: #4ade80; }
   .gate.mel.on { background: #2f9e5f; border-color: #4ade80; }
+  .gate.bass.on { background: #2b5f9e; border-color: #6db3ff; }
   .gate.kick.on { background: #b3372c; border-color: #ff6b5e; }
   .gate.snare.on { background: #b07d2b; border-color: #ffd479; }
   .gate.hat.on { background: #2b5f9e; border-color: #6db3ff; }
@@ -45,14 +52,15 @@
 </head>
 <body>
 <header>
-  <h1>BLOOD SEQUENCER</h1>
-  <span class="sub">The DROID v6 pattern model — 4 tracks × 16 steps, pitch sliders, major/minor, octave row — with the engine written in Blood and compiled to WebAssembly (6.1 KB). The page is only the panel: every step's events are decided by Blood.
+  <h1>BLOOD SEQUENCER v2</h1>
+  <span class="sub">The DROID v6 pattern model with the engine written in Blood → WebAssembly (9.9 KB): two bars (A + alternative), melody + bass, per-track lengths, swing. The page is only the panel — pattern state lives in wasm memory and Blood decides every step.
   · <a href="/blood/zombies/" style="color:#8a9a85">zombies</a> · <a href="/" style="color:#8a9a85">yakov.khalinsky.com</a></span>
 </header>
 
 <div class="bar">
   <button id="play" class="play">▶ Play</button>
-  <label>Tempo <input type="range" class="bpm" id="bpm" min="70" max="180" value="122"> <b id="bpmv">122 BPM</b></label>
+  <label>Tempo <input type="range" class="wide" id="bpm" min="70" max="180" value="122"> <b id="bpmv">122 BPM</b></label>
+  <label>Swing <input type="range" class="wide" id="swing" min="0" max="60" value="0"> <b id="swingv">0%</b></label>
   <label>Key
     <select id="root">
       <option value="0">C</option><option value="1">C#</option><option value="2" selected>D</option>
@@ -71,9 +79,15 @@
   <button id="default">v6 default</button>
 </div>
 <div class="bar">
+  <span>
+    <button id="tabA" class="bartab on">Bar A</button>
+    <button id="tabB" class="bartab">Bar B (alt)</button>
+  </span>
+  <label><input type="checkbox" id="alton" checked> Play alt bar (A B A B…)</label>
+  <label><input type="checkbox" id="follow" checked> Follow playing bar</label>
   <label><input type="checkbox" id="midion"> MIDI out</label>
   <select id="midiout"><option value="">(no MIDI device)</option></select>
-  <span class="sub">Melody ch 1 · kit ch 10 (36 kick / 38 snare / 42 closed / 46 open) · MIDI clock + start/stop — same mapping as the DROID v6 web sequencer, so the MASTER18 patch listens the same way.</span>
+  <span class="sub">Melody ch 1 · bass ch 2 · kit ch 10 (36/38/42/46) · MIDI clock + start/stop.</span>
 </div>
 
 <div id="grid"><div class="steps" id="steps"></div></div>
@@ -96,15 +110,21 @@ try {
   errEl.textContent = 'Failed to start: ' + e.message;
   throw e;
 }
-const gp = inst.blood_alloc(64 * 4, 4) >>> 0;
-const np = inst.blood_alloc(16 * 4, 4) >>> 0;
-if (!gp || !np) throw new Error('wasm out of memory');
+const NG = 160, NN = 64, NL = 5;
+const gp = inst.blood_alloc(NG * 4, 4) >>> 0;
+const np = inst.blood_alloc(NN * 4, 4) >>> 0;
+const lp = inst.blood_alloc(NL * 4, 4) >>> 0;
+if (!gp || !np || !lp) throw new Error('wasm out of memory');
 const memViews = () => {
   const f = new Int32Array(inst.memory.buffer);
-  return { gates: f.subarray(gp / 4, gp / 4 + 64), notes: f.subarray(np / 4, np / 4 + 16) };
+  return {
+    gates: f.subarray(gp / 4, gp / 4 + NG),
+    notes: f.subarray(np / 4, np / 4 + NN),
+    lengths: f.subarray(lp / 4, lp / 4 + NL),
+  };
 };
-let { gates, notes } = memViews();
-inst.seq_default(gp, 64, np, 16);
+let { gates, notes, lengths } = memViews();
+inst.seq_default(gp, NG, np, NN, lp, NL);
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const MAJ = [0, 2, 4, 5, 7, 9, 11], MIN = [0, 2, 3, 5, 7, 8, 10];
@@ -114,26 +134,46 @@ const settings = () => ({
   minor: $('minor').checked ? 1 : 0,
   octave: parseInt($('octave').value, 10),
 });
-function degreeName(d) {
+function degreeName(d, bass) {
   const { root, minor, octave } = settings();
+  const oct = bass ? Math.max(1, octave - 1) : octave;
   const scale = minor ? MIN : MAJ;
-  const midi = 12 * (octave + 1) + root + scale[d % 7] + 12 * Math.floor(d / 7);
+  const midi = 12 * (oct + 1) + root + scale[d % 7] + 12 * Math.floor(d / 7);
   return NOTE_NAMES[midi % 12] + (Math.floor(midi / 12) - 1);
 }
-function stepEvents(step) {
+function stepEvents(bar, step) {
   const { root, minor, octave } = settings();
-  return inst.seq_step(gp, 64, np, 16, step, root, minor, octave);
+  return inst.seq_step(gp, NG, np, NN, lp, NL, bar, step, root, minor, octave); // BigInt
 }
+const bit = (ev, n) => Number((ev >> BigInt(n)) & 1n);
+const byteAt = (ev, n) => Number((ev >> BigInt(n)) & 255n);
 
-// ---------- build the panel ----------
+// ---------- panel ----------
 const TRACKS = [
   { key: 'mel', label: 'Melody', cls: 'mel' },
+  { key: 'bass', label: 'Bass', cls: 'bass' },
   { key: 'kick', label: 'Kick', cls: 'kick' },
   { key: 'snare', label: 'Snare', cls: 'snare' },
   { key: 'hat', label: 'Hats', cls: 'hat' },
 ];
+let editBar = 0, playBar = 0;
 const stepsEl = $('steps');
-const numCells = [], noteCells = [], sliders = [], gateBtns = [[], [], [], []];
+const numCells = [], lenSelects = [];
+const sliderRows = [[], []], noteRows = [[], []];
+const gateBtns = [[], [], [], [], []];
+function lenSelect(ti) {
+  const sel = document.createElement('select');
+  sel.className = 'len';
+  sel.title = TRACKS[ti].label + ' loop length';
+  for (let v = 1; v <= 16; v++) {
+    const o = document.createElement('option');
+    o.value = v; o.textContent = v;
+    sel.appendChild(o);
+  }
+  sel.value = lengths[ti];
+  sel.addEventListener('change', () => { lengths[ti] = parseInt(sel.value, 10); paintDims(); });
+  return sel;
+}
 {
   stepsEl.appendChild(document.createElement('div'));
   for (let s = 0; s < 16; s++) {
@@ -142,51 +182,86 @@ const numCells = [], noteCells = [], sliders = [], gateBtns = [[], [], [], []];
     d.textContent = s + 1;
     stepsEl.appendChild(d); numCells.push(d);
   }
-  const lab = document.createElement('div'); lab.className = 'rlab'; lab.textContent = 'Pitch';
-  stepsEl.appendChild(lab);
-  for (let s = 0; s < 16; s++) {
-    const cell = document.createElement('div'); cell.className = 'slidercell';
-    const r = document.createElement('input');
-    r.type = 'range'; r.className = 'pitch'; r.min = 0; r.max = 14; r.step = 1;
-    r.value = notes[s];
-    r.addEventListener('input', () => { notes[s] = parseInt(r.value, 10); noteCells[s].textContent = degreeName(notes[s]); });
-    const n = document.createElement('div'); n.className = 'note'; n.textContent = degreeName(notes[s]);
-    cell.appendChild(r); cell.appendChild(n);
-    stepsEl.appendChild(cell); sliders.push(r); noteCells.push(n);
-  }
+  stepsEl.appendChild(document.createElement('div'));
+  // two pitch rows: 0 melody, 1 bass
+  [['Pitch', 0, ''], ['Bass pitch', 1, 'bass']].forEach(([label, mt, cls]) => {
+    const lab = document.createElement('div'); lab.className = 'rlab'; lab.textContent = label;
+    stepsEl.appendChild(lab);
+    for (let s = 0; s < 16; s++) {
+      const cell = document.createElement('div'); cell.className = 'slidercell';
+      const r = document.createElement('input');
+      r.type = 'range'; r.className = 'pitch ' + cls; r.min = 0; r.max = 14; r.step = 1;
+      r.addEventListener('input', () => {
+        notes[editBar * 32 + mt * 16 + s] = parseInt(r.value, 10);
+        noteRows[mt][s].textContent = degreeName(notes[editBar * 32 + mt * 16 + s], mt === 1);
+      });
+      const n = document.createElement('div'); n.className = 'note' + (mt === 1 ? ' bassn' : '');
+      cell.appendChild(r); cell.appendChild(n);
+      stepsEl.appendChild(cell); sliderRows[mt].push(r); noteRows[mt].push(n);
+    }
+    const lc = document.createElement('div'); lc.className = 'lencell';
+    const sel = lenSelect(mt); lc.appendChild(sel); stepsEl.appendChild(lc);
+    lenSelects[mt] = sel;
+  });
   TRACKS.forEach((tr, ti) => {
     const l = document.createElement('div'); l.className = 'rlab'; l.textContent = tr.label;
     stepsEl.appendChild(l);
     for (let s = 0; s < 16; s++) {
       const b = document.createElement('button');
       b.className = 'gate ' + tr.cls;
-      b.title = tr.label + ' step ' + (s + 1) + (ti === 3 ? ' (click cycles off → closed → open)' : '');
+      b.title = tr.label + ' step ' + (s + 1) + (ti === 4 ? ' (click cycles off → closed → open)' : '');
       b.addEventListener('click', () => {
-        const i = ti * 16 + s;
-        gates[i] = ti === 3 ? (gates[i] + 1) % 3 : (gates[i] ? 0 : 1);
+        const i = editBar * 80 + ti * 16 + s;
+        gates[i] = ti === 4 ? (gates[i] + 1) % 3 : (gates[i] ? 0 : 1);
         paintGate(ti, s);
       });
       stepsEl.appendChild(b); gateBtns[ti].push(b);
     }
+    if (ti >= 2) {
+      const lc = document.createElement('div'); lc.className = 'lencell';
+      const sel = lenSelect(ti); lc.appendChild(sel); stepsEl.appendChild(lc);
+      lenSelects[ti] = sel;
+    } else {
+      stepsEl.appendChild(document.createElement('div'));
+    }
   });
 }
 function paintGate(ti, s) {
-  const v = gates[ti * 16 + s];
+  const v = gates[editBar * 80 + ti * 16 + s];
   const b = gateBtns[ti][s];
   b.classList.toggle('on', v === 1);
-  b.classList.toggle('open', ti === 3 && v === 2);
+  b.classList.toggle('open', ti === 4 && v === 2);
+}
+function paintDims() {
+  for (let ti = 0; ti < 5; ti++) {
+    for (let s = 0; s < 16; s++) gateBtns[ti][s].classList.toggle('dim', s >= lengths[ti]);
+  }
+  sliderRows.forEach((row, mt) => row.forEach((r, s) => {
+    r.parentElement.classList.toggle('dim', s >= lengths[mt]);
+  }));
 }
 function paintAll() {
-  for (let ti = 0; ti < 4; ti++) for (let s = 0; s < 16; s++) paintGate(ti, s);
-  for (let s = 0; s < 16; s++) { sliders[s].value = notes[s]; noteCells[s].textContent = degreeName(notes[s]); }
+  for (let ti = 0; ti < 5; ti++) for (let s = 0; s < 16; s++) paintGate(ti, s);
+  for (let mt = 0; mt < 2; mt++) for (let s = 0; s < 16; s++) {
+    const v = notes[editBar * 32 + mt * 16 + s];
+    sliderRows[mt][s].value = v;
+    noteRows[mt][s].textContent = degreeName(v, mt === 1);
+  }
+  lenSelects.forEach((sel, ti) => { if (sel) sel.value = lengths[ti]; });
+  paintDims();
+  $('tabA').classList.toggle('on', editBar === 0);
+  $('tabB').classList.toggle('on', editBar === 1);
 }
+function setEditBar(b) { editBar = b; paintAll(); }
+$('tabA').addEventListener('click', () => setEditBar(0));
+$('tabB').addEventListener('click', () => setEditBar(1));
 ['root', 'minor', 'octave'].forEach(id => $(id).addEventListener('change', () => {
-  for (let s = 0; s < 16; s++) noteCells[s].textContent = degreeName(notes[s]);
+  for (let mt = 0; mt < 2; mt++) for (let s = 0; s < 16; s++)
+    noteRows[mt][s].textContent = degreeName(notes[editBar * 32 + mt * 16 + s], mt === 1);
 }));
+$('default').addEventListener('click', () => { inst.seq_default(gp, NG, np, NN, lp, NL); paintAll(); });
+$('generate').addEventListener('click', () => { inst.seq_generate(gp, NG, np, NN, lp, NL, (Date.now() & 0xffffff) >>> 0); paintAll(); });
 paintAll();
-
-$('default').addEventListener('click', () => { inst.seq_default(gp, 64, np, 16); paintAll(); });
-$('generate').addEventListener('click', () => { inst.seq_generate(gp, 64, np, 16, (Date.now() & 0xffffff) >>> 0); paintAll(); });
 
 // ---------- WebAudio voices ----------
 let actx = null, master = null, noiseBuf = null;
@@ -233,7 +308,7 @@ function hat(t, open) { noise(t, 'highpass', 7500, 0.7, open ? 0.32 : 0.05, 0.30
 function lead(t, midi, vel, stepDur) {
   const freq = 440 * Math.pow(2, (midi - 69) / 12);
   const g = actx.createGain();
-  const v = (vel / 127) * 0.34;
+  const v = (vel / 127) * 0.30;
   const f = actx.createBiquadFilter(); f.type = 'lowpass'; f.Q.value = 6;
   f.frequency.setValueAtTime(2400, t);
   f.frequency.exponentialRampToValueAtTime(500, t + stepDur * 0.9);
@@ -243,6 +318,22 @@ function lead(t, midi, vel, stepDur) {
   g.gain.setValueAtTime(0.0001, t);
   g.gain.exponentialRampToValueAtTime(v, t + 0.008);
   g.gain.exponentialRampToValueAtTime(0.001, t + stepDur * 0.95);
+  o1.connect(f); o2.connect(g2); g2.connect(f); f.connect(g); g.connect(master);
+  o1.start(t); o2.start(t); o1.stop(t + stepDur); o2.stop(t + stepDur);
+}
+function bass(t, midi, vel, stepDur) {
+  const freq = 440 * Math.pow(2, (midi - 69) / 12);
+  const g = actx.createGain();
+  const v = (vel / 127) * 0.5;
+  const f = actx.createBiquadFilter(); f.type = 'lowpass'; f.Q.value = 2;
+  f.frequency.setValueAtTime(800, t);
+  f.frequency.exponentialRampToValueAtTime(220, t + stepDur * 0.9);
+  const o1 = actx.createOscillator(); o1.type = 'triangle'; o1.frequency.value = freq;
+  const o2 = actx.createOscillator(); o2.type = 'square'; o2.frequency.value = freq / 2;
+  const g2 = actx.createGain(); g2.gain.value = 0.35;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(v, t + 0.006);
+  g.gain.exponentialRampToValueAtTime(0.001, t + stepDur * 0.92);
   o1.connect(f); o2.connect(g2); g2.connect(f); f.connect(g); g.connect(master);
   o1.start(t); o2.start(t); o1.stop(t + stepDur); o2.stop(t + stepDur);
 }
@@ -277,53 +368,59 @@ function midiSend(bytes, atCtxTime) {
   const ts = performance.now() + Math.max(0, (atCtxTime - actx.currentTime) * 1000);
   midiOut.send(bytes, ts);
 }
-function midiStep(ev, t, stepDur) {
-  if (ev & 16) {
-    const note = (ev >> 8) & 255, vel = (ev >> 16) & 255;
-    midiSend([0x90, note, vel], t);
-    midiSend([0x80, note, 0], t + stepDur * 0.9);
-  }
-  if (ev & 1) { midiSend([0x99, 36, 110], t); midiSend([0x89, 36, 0], t + 0.09); }
-  if (ev & 2) { midiSend([0x99, 38, 105], t); midiSend([0x89, 38, 0], t + 0.09); }
-  if (ev & 4) { midiSend([0x99, 42, 90], t); midiSend([0x89, 42, 0], t + 0.05); }
-  if (ev & 8) { midiSend([0x99, 46, 90], t); midiSend([0x89, 46, 0], t + 0.25); }
-  // MIDI clock: 24 ppqn = 6 pulses per 16th step
-  for (let i = 0; i < 6; i++) midiSend([0xF8], t + stepDur * i / 6);
+function midiStep(ev, t, sd) {
+  if (bit(ev, 4)) { const n = byteAt(ev, 8), v = byteAt(ev, 16); midiSend([0x90, n, v], t); midiSend([0x80, n, 0], t + sd * 0.9); }
+  if (bit(ev, 5)) { const n = byteAt(ev, 24), v = byteAt(ev, 32); midiSend([0x91, n, v], t); midiSend([0x81, n, 0], t + sd * 0.9); }
+  if (bit(ev, 0)) { midiSend([0x99, 36, 110], t); midiSend([0x89, 36, 0], t + 0.09); }
+  if (bit(ev, 1)) { midiSend([0x99, 38, 105], t); midiSend([0x89, 38, 0], t + 0.09); }
+  if (bit(ev, 2)) { midiSend([0x99, 42, 90], t); midiSend([0x89, 42, 0], t + 0.05); }
+  if (bit(ev, 3)) { midiSend([0x99, 46, 90], t); midiSend([0x89, 46, 0], t + 0.25); }
+  for (let i = 0; i < 6; i++) midiSend([0xF8], t + sd * i / 6);
 }
 
-// ---------- transport / scheduler ----------
-let playing = false, curStep = 0, nextTime = 0, timerID = null;
+// ---------- transport / scheduler (with swing + alt bar) ----------
+let playing = false, curStep = 0, barCount = 0, nextTime = 0, timerID = null;
 const drawQueue = [];
 function stepDur() { return 60 / parseInt($('bpm').value, 10) / 4; }
 $('bpm').addEventListener('input', () => $('bpmv').textContent = $('bpm').value + ' BPM');
-function scheduleStep(step, t) {
-  const ev = stepEvents(step);
+$('swing').addEventListener('input', () => $('swingv').textContent = $('swing').value + '%');
+function scheduleStep(step, bar, t) {
   const sd = stepDur();
-  if (ev & 1) kick(t);
-  if (ev & 2) snare(t);
-  if (ev & 4) hat(t, false);
-  if (ev & 8) hat(t, true);
-  if (ev & 16) lead(t, (ev >> 8) & 255, (ev >> 16) & 255, sd);
-  midiStep(ev, t, sd);
-  drawQueue.push({ step, time: t });
+  const swing = parseInt($('swing').value, 10) / 100;
+  const tt = step % 2 === 1 ? t + swing * sd : t;   // off-16ths lean back
+  const ev = stepEvents(bar, step);
+  if (bit(ev, 0)) kick(tt);
+  if (bit(ev, 1)) snare(tt);
+  if (bit(ev, 2)) hat(tt, false);
+  if (bit(ev, 3)) hat(tt, true);
+  if (bit(ev, 4)) lead(tt, byteAt(ev, 8), byteAt(ev, 16), sd);
+  if (bit(ev, 5)) bass(tt, byteAt(ev, 24), byteAt(ev, 32), sd);
+  midiStep(ev, tt, sd);
+  drawQueue.push({ step, bar, time: tt });
 }
 function scheduler() {
   while (nextTime < actx.currentTime + 0.12) {
-    scheduleStep(curStep, nextTime);
+    const bar = $('alton').checked ? (barCount % 2) : 0;
+    scheduleStep(curStep, bar, nextTime);
     nextTime += stepDur();
-    curStep = (curStep + 1) % 16;
+    curStep++;
+    if (curStep === 16) { curStep = 0; barCount++; }
   }
 }
-function setNow(step) {
+function setNow(step, bar) {
   numCells.forEach((c, i) => c.classList.toggle('now', i === step));
   gateBtns.forEach(row => row.forEach((b, i) => b.classList.toggle('now', i === step)));
+  $('tabA').classList.toggle('playing', bar === 0);
+  $('tabB').classList.toggle('playing', bar === 1);
+  if (bar >= 0 && $('follow').checked && bar !== editBar) setEditBar(bar);
 }
 function drawLoop() {
   requestAnimationFrame(drawLoop);
   if (!actx) return;
   const now = actx.currentTime;
   while (drawQueue.length && drawQueue[0].time <= now) {
-    setNow(drawQueue.shift().step);
+    const d = drawQueue.shift();
+    setNow(d.step, d.bar);
   }
 }
 requestAnimationFrame(drawLoop);
@@ -334,7 +431,7 @@ $('play').addEventListener('click', async () => {
   $('play').textContent = playing ? '⏹ Stop' : '▶ Play';
   $('play').classList.toggle('on', playing);
   if (playing) {
-    curStep = 0;
+    curStep = 0; barCount = 0;
     nextTime = actx.currentTime + 0.06;
     if ($('midion').checked && midiOut) midiOut.send([0xFA]);
     timerID = setInterval(scheduler, 25);
@@ -342,15 +439,15 @@ $('play').addEventListener('click', async () => {
   } else {
     clearInterval(timerID);
     drawQueue.length = 0;
-    setNow(-1);
-    if (midiOut) { midiOut.send([0xFC]); midiOut.send([0xB0, 123, 0]); midiOut.send([0xB9, 123, 0]); }
+    setNow(-1, -1);
+    if (midiOut) { midiOut.send([0xFC]); [0xB0, 0xB1, 0xB9].forEach(c => midiOut.send([c, 123, 0])); }
   }
 });
 
 statsEl.innerHTML =
-  `engine <b>Blood → WebAssembly, 6.1 KB</b> · pattern state lives in wasm memory, the panel edits it directly\n` +
-  `defaults are the v6 bar: D minor, octave 3, 122 BPM, kick 1/5/9/13, snare 5/13, hats 3/7/11/15 + open 16. ` +
-  `Press Play — sound is WebAudio synths; tick MIDI out to drive the rack instead.`;
+  `engine <b>Blood → WebAssembly, 9.9 KB</b> · two bars × five tracks in wasm memory; the panel edits it live\n` +
+  `Bar A is the v6 bar (D minor, octave 3, 122 BPM). Bar B is its alternative: same head, varied tail, extra snare pickup. ` +
+  `Bass sits an octave under the melody (MIDI ch 2). Lengths polymeter per track; swing leans the off-16ths back.`;
 </script>
 </body>
 </html>

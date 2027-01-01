@@ -1,0 +1,321 @@
+namespace bloodseq
+
+// Blood step-sequencer engine v2 — the DROID v6 pattern model, grown:
+// two bars (A + alternative), a bass track, per-track lengths, all in Blood.
+// Host owns the buffers (same pattern as the zombie sim):
+//   gates:   [i32] 160 = 2 bars x 5 tracks x 16 steps.
+//            Tracks: 0 melody, 1 bass, 2 kick, 3 snare, 4 hats.
+//            Index = bar*80 + track*16 + step. Values 0 off, 1 on; hats also 2 = open.
+//   notes:   [i32] 64 = 2 bars x 2 melodic tracks x 16 steps of scale degrees 0..14.
+//            Index = bar*32 + mtrack*16 + step (mtrack 0 melody, 1 bass).
+//   lengths: [i32] 5 = loop length per track, 1..16. A track's effective
+//            step is step % length, so tracks polymeter against each other.
+// The engine is stateless: default/generate fill the buffers, step() reads them.
+// Swing lives in the host scheduler (it is a timing offset, not an event).
+
+@overflow(wrap)
+pub fn lcg_next(state: u32) -> u32 {
+    state * 1664525 + 1013904223
+}
+
+pub fn scale_semi(degree: i32, minor: i32, idx: i32) -> i32 {
+    if minor == 1 {
+        if idx == 0 { 0 } else if idx == 1 { 2 } else if idx == 2 { 3 } else if idx == 3 { 5 } else if idx == 4 { 7 } else if idx == 5 { 8 } else { 10 }
+    } else {
+        if idx == 0 { 0 } else if idx == 1 { 2 } else if idx == 2 { 4 } else if idx == 3 { 5 } else if idx == 4 { 7 } else if idx == 5 { 9 } else { 11 }
+    }
+}
+
+pub fn degree_to_midi(degree: i32, root_pc: i32, minor: i32, octave: i32) -> i32 {
+    let base = 12 * (octave + 1) + root_pc
+    let d = if degree < 0 { 0 } else if degree > 14 { 14 } else { degree }
+    base + scale_semi(d, minor, d % 7) + 12 * (d / 7)
+}
+
+pub fn gidx(bar: i32, track: i32, step: i32) -> u64 {
+    (bar * 80 + track * 16 + step).to_u64()
+}
+
+pub fn nidx(bar: i32, mtrack: i32, step: i32) -> u64 {
+    (bar * 32 + mtrack * 16 + step).to_u64()
+}
+
+pub fn fill_default(mut gates: [i32], mut notes: [i32], mut lengths: [i32]) {
+    let i: u64 = 0
+    while i < 160 { gates[i] = 0; i += 1 }
+    let j: u64 = 0
+    while j < 64 { notes[j] = 0; j += 1 }
+    let t: u64 = 0
+    while t < 5 { lengths[t] = 16; t += 1 }
+
+    // ---- bar A: the v6 bar ----
+    let s: u64 = 0
+    while s < 16 { gates[gidx(0, 0, s.to_i32())] = 1; s += 1 }        // melody all on
+    gates[gidx(0, 2, 0)] = 1; gates[gidx(0, 2, 4)] = 1; gates[gidx(0, 2, 8)] = 1; gates[gidx(0, 2, 12)] = 1  // kick 1/5/9/13
+    gates[gidx(0, 3, 4)] = 1; gates[gidx(0, 3, 12)] = 1               // snare 5/13
+    gates[gidx(0, 4, 2)] = 1; gates[gidx(0, 4, 6)] = 1; gates[gidx(0, 4, 10)] = 1; gates[gidx(0, 4, 14)] = 1; gates[gidx(0, 4, 15)] = 2  // hats + open
+    let contour: [i32; 16] = [7, 7, 9, 7, 10, 9, 7, 5, 7, 7, 9, 12, 10, 9, 5, 7]
+    let k: u64 = 0
+    while k < 16 { notes[nidx(0, 0, k.to_i32())] = contour[k]; k += 1 }
+    // bass: syncopated roots and fifths under the melody
+    let bg: [i32; 6] = [0, 3, 6, 8, 11, 14]
+    let bd: [i32; 6] = [0, 0, 4, 0, 3, 4]
+    let b: u64 = 0
+    while b < 6 {
+        gates[gidx(0, 1, bg[b])] = 1
+        notes[nidx(0, 1, bg[b])] = bd[b]
+        b += 1
+    }
+
+    // ---- bar B: A with a varied tail (the alternative bar) ----
+    let c: u64 = 0
+    while c < 80 { gates[80 + c] = gates[c]; c += 1 }
+    let d: u64 = 0
+    while d < 32 { notes[32 + d] = notes[d]; d += 1 }
+    notes[nidx(1, 0, 12)] = 12; notes[nidx(1, 0, 13)] = 10; notes[nidx(1, 0, 14)] = 9; notes[nidx(1, 0, 15)] = 12
+    gates[gidx(1, 3, 15)] = 1                                          // extra snare pickup
+    gates[gidx(1, 4, 15)] = 1                                          // hat closes the bar instead of opening
+    gates[gidx(1, 1, 14)] = 0; gates[gidx(1, 1, 15)] = 1; notes[nidx(1, 1, 15)] = 0  // bass lands on the 1
+}
+
+pub fn fill_generate(mut gates: [i32], mut notes: [i32], mut lengths: [i32], seed: u32) {
+    let state = if seed == 0 { 987654321 } else { seed }
+    let i: u64 = 0
+    while i < 160 { gates[i] = 0; i += 1 }
+    let j: u64 = 0
+    while j < 64 { notes[j] = 0; j += 1 }
+    let t: u64 = 0
+    while t < 5 { lengths[t] = 16; t += 1 }
+
+    // bar A drums
+    let s: u64 = 0
+    while s < 16 {
+        let si = s.to_i32()
+        state = lcg_next(state)
+        let r1 = ((state >> 16) % 100).to_i32()
+        state = lcg_next(state)
+        let r2 = ((state >> 16) % 100).to_i32()
+        state = lcg_next(state)
+        let r3 = ((state >> 16) % 100).to_i32()
+        if si % 4 == 0 || r1 < 18 { gates[gidx(0, 2, si)] = 1 }
+        if si == 4 || si == 12 { gates[gidx(0, 3, si)] = 1 }
+        if si % 4 == 2 || r2 < 30 { gates[gidx(0, 4, si)] = 1 }
+        if si == 14 && r3 < 60 { gates[gidx(0, 4, si)] = 2 }
+        s += 1
+    }
+    // bar A melody: random walk with rests
+    let deg: i32 = 7
+    let m: u64 = 0
+    while m < 16 {
+        state = lcg_next(state)
+        let rest_roll = ((state >> 16) % 100).to_i32()
+        state = lcg_next(state)
+        let move_roll = ((state >> 16) % 5).to_i32() - 2
+        if rest_roll < 78 { gates[gidx(0, 0, m.to_i32())] = 1 }
+        deg += move_roll
+        if deg < 0 { deg = 0 }
+        if deg > 14 { deg = 14 }
+        notes[nidx(0, 0, m.to_i32())] = deg
+        m += 1
+    }
+    // bar A bass: low random walk, sparser, biased to roots
+    let bdeg: i32 = 0
+    let q: u64 = 0
+    while q < 16 {
+        state = lcg_next(state)
+        let on_roll = ((state >> 16) % 100).to_i32()
+        state = lcg_next(state)
+        let bmove = ((state >> 16) % 3).to_i32() - 1
+        if on_roll < 52 { gates[gidx(0, 1, q.to_i32())] = 1 }
+        bdeg += bmove
+        if bdeg < 0 { bdeg = 0 }
+        if bdeg > 7 { bdeg = 7 }
+        notes[nidx(0, 1, q.to_i32())] = bdeg
+        q += 1
+    }
+    gates[gidx(0, 1, 0)] = 1; notes[nidx(0, 1, 0)] = 0   // always land on the root
+    // bar B: copy A, mutate the melody tail and a few gates
+    let c: u64 = 0
+    while c < 80 { gates[80 + c] = gates[c]; c += 1 }
+    let d: u64 = 0
+    while d < 32 { notes[32 + d] = notes[d]; d += 1 }
+    let tail: u64 = 8
+    while tail < 16 {
+        state = lcg_next(state)
+        let mv = ((state >> 16) % 5).to_i32() - 2
+        let nd = notes[nidx(1, 0, tail.to_i32())] + mv
+        notes[nidx(1, 0, tail.to_i32())] = if nd < 0 { 0 } else if nd > 14 { 14 } else { nd }
+        state = lcg_next(state)
+        if ((state >> 16) % 100).to_i32() < 25 { gates[gidx(1, 0, tail.to_i32())] = if gates[gidx(1, 0, tail.to_i32())] == 1 { 0 } else { 1 } }
+        tail += 1
+    }
+}
+
+// Packed events for one step (i64):
+//   bit0 kick, bit1 snare, bit2 hat closed, bit3 hat open, bit4 melody, bit5 bass
+//   bits 8..15 melody MIDI note, bits 16..23 melody velocity
+//   bits 24..31 bass MIDI note, bits 32..39 bass velocity
+pub fn step_events(gates: [i32], notes: [i32], lengths: [i32], bar: i32, step: i32, root_pc: i32, minor: i32, octave: i32) -> i64 {
+    let b = if bar < 0 { 0 } else if bar > 1 { 1 } else { bar }
+    let st = if step < 0 { 0 } else if step > 15 { 15 } else { step }
+    let e0 = eff_step(lengths, 0, st)
+    let e1 = eff_step(lengths, 1, st)
+    let e2 = eff_step(lengths, 2, st)
+    let e3 = eff_step(lengths, 3, st)
+    let e4 = eff_step(lengths, 4, st)
+    let ev: i64 = 0
+    if gates[gidx(b, 2, e2)] == 1 { ev = ev | 1 }
+    if gates[gidx(b, 3, e3)] == 1 { ev = ev | 2 }
+    if gates[gidx(b, 4, e4)] == 1 { ev = ev | 4 }
+    if gates[gidx(b, 4, e4)] == 2 { ev = ev | 8 }
+    if gates[gidx(b, 0, e0)] == 1 {
+        ev = ev | 16
+        let note = degree_to_midi(notes[nidx(b, 0, e0)], root_pc, minor, octave)
+        let vel: i32 = if st % 4 == 0 { 127 } else { 104 }
+        ev = ev | (note.to_i64() << 8) | (vel.to_i64() << 16)
+    }
+    if gates[gidx(b, 1, e1)] == 1 {
+        ev = ev | 32
+        let boct = if octave > 1 { octave - 1 } else { 1 }
+        let bnote = degree_to_midi(notes[nidx(b, 1, e1)], root_pc, minor, boct)
+        let bvel: i32 = if st % 4 == 0 { 120 } else { 100 }
+        ev = ev | (bnote.to_i64() << 24) | (bvel.to_i64() << 32)
+    }
+    ev
+}
+
+pub fn eff_step(lengths: [i32], track: i32, step: i32) -> i32 {
+    let len = lengths[track.to_u64()]
+    let l = if len < 1 { 16 } else if len > 16 { 16 } else { len }
+    step % l
+}
+
+@export("seq_default")
+pub fn seq_default(mut gates: [i32], mut notes: [i32], mut lengths: [i32]) {
+    fill_default(mut gates, mut notes, mut lengths)
+}
+
+@export("seq_generate")
+pub fn seq_generate(mut gates: [i32], mut notes: [i32], mut lengths: [i32], seed: u32) {
+    fill_generate(mut gates, mut notes, mut lengths, seed)
+}
+
+@export("seq_step")
+pub fn seq_step(gates: [i32], notes: [i32], lengths: [i32], bar: i32, step: i32, root_pc: i32, minor: i32, octave: i32) -> i64 {
+    step_events(gates, notes, lengths, bar, step, root_pc, minor, octave)
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("bloodseq v2: sequencer engine exports for the browser host; run blood test, or build the wasm (see build.sh)\n")?
+}
+
+// ---------- tests ----------
+
+pub fn make_gates() -> Vec<i32> {
+    let g = Vec.new<i32>()
+    let i: u64 = 0
+    while i < 160 { g.push(0); i += 1 }
+    g
+}
+
+pub fn make_notes() -> Vec<i32> {
+    let n = Vec.new<i32>()
+    let j: u64 = 0
+    while j < 64 { n.push(0); j += 1 }
+    n
+}
+
+pub fn make_lengths() -> Vec<i32> {
+    let l = Vec.new<i32>()
+    let k: u64 = 0
+    while k < 5 { l.push(16); k += 1 }
+    l
+}
+
+test "default bar A matches the v6 spec, bar B varies the tail" {
+    let g = make_gates()
+    let n = make_notes()
+    let l = make_lengths()
+    fill_default(mut g.items.slice_mut(0, 160), mut n.items.slice_mut(0, 64), mut l.items.slice_mut(0, 5))
+    let gs = g.items.slice(0, 160)
+    let ns = n.items.slice(0, 64)
+    assert gs[gidx(0, 0, 0)] == 1 && gs[gidx(0, 0, 15)] == 1
+    assert gs[gidx(0, 2, 0)] == 1 && gs[gidx(0, 2, 4)] == 1 && gs[gidx(0, 2, 1)] == 0
+    assert gs[gidx(0, 3, 4)] == 1 && gs[gidx(0, 3, 12)] == 1
+    assert gs[gidx(0, 4, 2)] == 1 && gs[gidx(0, 4, 15)] == 2
+    assert ns[nidx(0, 0, 0)] == 7 && ns[nidx(0, 0, 11)] == 12
+    // bass defaults: on 1 and 15 (idx 0 and 14), root degree
+    assert gs[gidx(0, 1, 0)] == 1 && gs[gidx(0, 1, 14)] == 1 && ns[nidx(0, 1, 0)] == 0
+    // bar B: same head, different tail
+    assert ns[nidx(1, 0, 0)] == 7 && ns[nidx(1, 0, 15)] == 12 && ns[nidx(0, 0, 15)] == 7
+    assert gs[gidx(1, 3, 15)] == 1 && gs[gidx(1, 4, 15)] == 1 && gs[gidx(1, 1, 15)] == 1
+    assert l[0] == 16 && l[4] == 16
+}
+
+test "degree to midi" {
+    assert degree_to_midi(0, 2, 1, 3) == 50
+    assert degree_to_midi(7, 2, 1, 3) == 62
+    assert degree_to_midi(14, 2, 1, 3) == 74
+    assert degree_to_midi(2, 2, 0, 3) == 54
+    assert degree_to_midi(2, 2, 1, 3) == 53
+    assert degree_to_midi(99, 2, 1, 3) == 74
+}
+
+test "step events packing, bass an octave down" {
+    let g = make_gates()
+    let n = make_notes()
+    let l = make_lengths()
+    fill_default(mut g.items.slice_mut(0, 160), mut n.items.slice_mut(0, 64), mut l.items.slice_mut(0, 5))
+    let gs = g.items.slice(0, 160)
+    let ns = n.items.slice(0, 64)
+    let ls = l.items.slice(0, 5)
+    // step 0 bar A: kick + melody D4 (62) + bass D2 (38: octave 3-1=2, degree 0)
+    let ev0 = step_events(gs, ns, ls, 0, 0, 2, 1, 3)
+    assert ev0 & 1 == 1 && ev0 & 16 == 16 && ev0 & 32 == 32
+    assert (ev0 >> 8) & 255 == 62
+    assert (ev0 >> 24) & 255 == 38
+    // step 15 bar B: extra snare + closed hat + bass, no open hat
+    let evb = step_events(gs, ns, ls, 1, 15, 2, 1, 3)
+    assert evb & 2 == 2 && evb & 4 == 4 && evb & 8 == 0 && evb & 32 == 32
+}
+
+test "per-track lengths wrap independently" {
+    let g = make_gates()
+    let n = make_notes()
+    let l = make_lengths()
+    fill_default(mut g.items.slice_mut(0, 160), mut n.items.slice_mut(0, 64), mut l.items.slice_mut(0, 5))
+    // kick length 4: step 4 plays kick step 0 (on), step 5 plays kick step 1 (off)
+    let lm = l.items.slice_mut(0, 5)
+    lm[2] = 4
+    let gs = g.items.slice(0, 160)
+    let ns = n.items.slice(0, 64)
+    let ls = l.items.slice(0, 5)
+    let ev4 = step_events(gs, ns, ls, 0, 4, 2, 1, 3)
+    let ev5 = step_events(gs, ns, ls, 0, 5, 2, 1, 3)
+    assert ev4 & 1 == 1
+    assert ev5 & 1 == 0
+    // melody still full length at step 5
+    assert ev5 & 16 == 16
+}
+
+test "generate is deterministic, bass in range, bars differ" {
+    let g1 = make_gates()
+    let n1 = make_notes()
+    let l1 = make_lengths()
+    let g2 = make_gates()
+    let n2 = make_notes()
+    let l2 = make_lengths()
+    fill_generate(mut g1.items.slice_mut(0, 160), mut n1.items.slice_mut(0, 64), mut l1.items.slice_mut(0, 5), 42)
+    fill_generate(mut g2.items.slice_mut(0, 160), mut n2.items.slice_mut(0, 64), mut l2.items.slice_mut(0, 5), 42)
+    assert g1[gidx(0, 2, 0)] == 1 && g1[gidx(0, 3, 4)] == 1 && g1[gidx(0, 1, 0)] == 1
+    let k: u64 = 0
+    while k < 160 { assert g1[k] == g2[k]; k += 1 }
+    let m: u64 = 0
+    while m < 16 {
+        assert n1[nidx(0, 1, m.to_i32())] >= 0 && n1[nidx(0, 1, m.to_i32())] <= 7
+        m += 1
+    }
+    // bar B head copies bar A
+    assert n1[nidx(1, 0, 0)] == n1[nidx(0, 0, 0)]
+    assert g1[gidx(1, 2, 0)] == 1
+}

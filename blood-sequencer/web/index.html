@@ -7,6 +7,9 @@
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; background: #07090c; color: #d6e2d0; font: 14px/1.45 ui-monospace, Menlo, Consolas, monospace; }
+  /* Design target: 960 px. The whole panel lives in a 960-wide column,
+     centred on wider screens; at or under 960 it fills the width exactly. */
+  .wrap { max-width: 960px; margin: 0 auto; border-left: 1px solid #1a241a; border-right: 1px solid #1a241a; min-height: 100vh; background: #07090c; }
   header { padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; background: #0d1117; border-bottom: 1px solid #223; }
   h1 { font-size: 16px; margin: 0; color: #4ade80; letter-spacing: .04em; }
   .sub { color: #8a9a85; font-size: 12px; }
@@ -19,7 +22,7 @@
   select { background: #182118; color: #cfe6c5; border: 1px solid #35502f; padding: 4px 6px; border-radius: 6px; font: inherit; }
   select.len { padding: 1px 3px; font-size: 11.5px; }
   .lencell { display: flex; flex-direction: column; gap: 2px; }
-  .lencell label { font-size: 10px; color: #77875f; display: flex; justify-content: space-between; gap: 4px; }
+  .lencell label { font-size: 10px; color: #77875f; display: flex; justify-content: space-between; gap: 4px; white-space: nowrap; }
   label { font-size: 12px; color: #9fb598; display: inline-flex; gap: 5px; align-items: center; }
   input[type="range"].wide { width: 120px; accent-color: #4ade80; }
   #grid { padding: 14px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
@@ -57,6 +60,16 @@
   #stats { padding: 6px 14px; background: #0d1117; border-top: 1px solid #223; font-size: 12.5px; white-space: pre-wrap; }
   #stats b { color: #ffd479; font-weight: 600; }
   #err { color: #ff8a80; padding: 0 14px; }
+  /* At the 960 target and below: slightly tighter panel so all 16 steps
+     fit the column with no sideways scroll at 960 itself. */
+  @media (max-width: 960px) {
+    #grid { padding: 12px 10px; }
+    .steps { grid-template-columns: 52px repeat(16, minmax(34px, 1fr)) 56px; gap: 3px; min-width: 660px; }
+    .rlab { font-size: 10px; padding-right: 4px; }
+    input[type="range"].pitch { height: 96px; }
+    input[type="range"].pitch.bass { height: 60px; }
+    .gate { height: 28px; }
+  }
   /* Narrow screens: the 16-step grid keeps a usable minimum size and scrolls
      sideways inside #grid, with the track labels stuck to the left edge so
      you never lose which row you are editing. Everything else wraps. */
@@ -81,6 +94,7 @@
 </style>
 </head>
 <body>
+<div class="wrap">
 <header>
   <h1>BLOOD SEQUENCER v5</h1>
   <span class="sub">The DROID v6 pattern model with the engine written in Blood → WebAssembly (12 KB): two bars (A + alternative), melody + bass, per-track lengths, per-step gate lengths (the small slider under every step), swing, and editable scales. The page is only the panel — pattern state lives in wasm memory and Blood decides every step.
@@ -145,6 +159,7 @@
 <div id="grid"><div class="steps" id="steps"></div></div>
 <div id="stats">loading wasm…</div>
 <div id="err"></div>
+</div>
 
 <script type="module">
 const statsEl = document.getElementById('stats');

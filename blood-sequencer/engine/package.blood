@@ -1,0 +1,6 @@
+Package {
+    name: "bloodseq"
+    version: "0.1.0"
+    entry: "bloodseq.main"
+    ffi: Ffi { symbols: ["seq_default", "seq_generate", "seq_step"] }
+}

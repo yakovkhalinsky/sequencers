@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LMK3 Mapper — Blood Sequencer</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #07090c; color: #d6e2d0; font: 14px/1.45 ui-monospace, Menlo, Consolas, monospace; }
+  .wrap { max-width: 960px; margin: 0 auto; border-left: 1px solid #1a241a; border-right: 1px solid #1a241a; min-height: 100vh; background: #07090c; }
+  header { padding: 12px 14px 4px; }
+  h1 { font-size: 16px; margin: 0 0 4px; color: #a5d6a7; letter-spacing: 2px; }
+  .sub { color: #77875f; font-size: 12px; }
+  a { color: #7ec8f7; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 10px 14px; border-bottom: 1px solid #1a241a; }
+  button, select, input[type="text"] { background: #10160f; color: #d6e2d0; border: 1px solid #2e4429; border-radius: 6px; padding: 5px 10px; font: inherit; cursor: pointer; }
+  button:hover, select:hover { border-color: #4a6b42; }
+  button.primary { background: #1d3018; border-color: #4a6b42; }
+  button.danger:hover { border-color: #a33; color: #f7a8a0; }
+  .ptab { opacity: .55; }
+  .ptab.on { opacity: 1; background: #1d3018; border-color: #7ee081; color: #a5d6a7; }
+  main { display: flex; gap: 14px; padding: 14px; align-items: flex-start; }
+  #deviceCol { flex: 0 0 520px; max-width: 520px; }
+  #paletteCol { flex: 1 1 auto; min-width: 260px; }
+  @media (max-width: 900px) { main { flex-direction: column; } #deviceCol { flex-basis: auto; width: 100%; } }
+  /* ---- the LMK3 ---- */
+  #device { background: #0b0e11; border: 1px solid #232a23; border-radius: 14px; padding: 14px; }
+  #devgrid { display: grid; grid-template-columns: repeat(8, 1fr) 0.62fr; gap: 5px; }
+  .pad { aspect-ratio: 1; border-radius: 6px; border: 1px solid #263026; background: #131a13; color: #cfe3c8;
+         font-size: 9.5px; line-height: 1.15; padding: 2px; cursor: pointer; position: relative; overflow: hidden;
+         display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+  .pad:hover { border-color: #5a7a52; }
+  .pad .addr { position: absolute; top: 1px; left: 3px; font-size: 7.5px; color: #5c6e57; }
+  .pad.empty { color: #44543f; }
+  .pad.sel { outline: 2px solid #fff; outline-offset: -2px; }
+  .pad.dup { box-shadow: inset 0 0 0 2px #f7c873; }
+  .pad.topbtn, .pad.sidebtn { background: #10130f; border-radius: 50%; aspect-ratio: 1; font-size: 9px; }
+  .pad.logo { border-radius: 6px; background: #0d0f0c; color: #3d4a3a; cursor: default; font-size: 6.5px; letter-spacing: 0; }
+  .pad .addr2 { font-size: 7.5px; color: #5c6e57; }
+  .pad .fl { font-weight: bold; }
+  /* category colours (left border stripe + tinted label) */
+  .cat-transport { border-left: 4px solid #7ee081; } .cat-steps-melody { border-left: 4px solid #7ee081; }
+  .cat-steps-bass { border-left: 4px solid #7ec8f7; } .cat-steps-kick { border-left: 4px solid #f78a7e; }
+  .cat-steps-snare { border-left: 4px solid #f7c873; } .cat-steps-hats { border-left: 4px solid #7ef7e0; }
+  .cat-pitch { border-left: 4px solid #c89bf7; } .cat-scale { border-left: 4px solid #4dd0c4; }
+  .cat-bars { border-left: 4px solid #f7a8d0; } .cat-tracks { border-left: 4px solid #a8b8f7; }
+  .cat-system { border-left: 4px solid #8a9687; }
+  /* ---- palette ---- */
+  .pgroup { margin-bottom: 12px; }
+  .pgroup h3 { font-size: 11px; letter-spacing: 1.5px; color: #9fb598; margin: 0 0 5px; text-transform: uppercase; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { font-size: 11px; padding: 3px 8px; border-radius: 20px; }
+  .chip.armed { background: #2c4a24; border-color: #7ee081; color: #c9f2c4; }
+  .chip.used { border-color: #54684e; color: #9fb598; }
+  .chip .todo { color: #f7c873; }
+  #detail { padding: 10px 14px; border-top: 1px solid #1a241a; font-size: 12.5px; min-height: 38px; }
+  #detail b { color: #a5d6a7; }
+  .warn { color: #f7c873; }
+  #jsonbox { margin: 0 14px 14px; }
+  #jsonbox pre { background: #0b0e11; border: 1px solid #232a23; border-radius: 8px; padding: 10px; font-size: 10.5px;
+                 max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+  textarea { width: 100%; box-sizing: border-box; background: #0b0e11; color: #d6e2d0; border: 1px solid #2e4429; border-radius: 8px; font: inherit; font-size: 11px; padding: 8px; }
+  .hint { font-size: 11.5px; color: #77875f; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>LMK3 MAPPER</h1>
+  <div class="sub">Sketch a Launchpad Mini MK3 (Programmer Mode) mapping for the <a href="./">Blood Sequencer</a>, then export it as JSON.
+  Click a function chip to arm it, then click pads to assign. Click a pad to inspect or clear it. Autosaves in this browser.</div>
+</header>
+
+<div class="bar" id="pagebar"></div>
+
+<div class="bar">
+  <label>Template
+    <select id="template">
+      <option value="">— choose —</option>
+      <option value="steps5">Steps: 5 tracks, rows of 8 (banked)</option>
+      <option value="steps4">Steps: Dec LMK3 layout, 4 tracks × 16</option>
+      <option value="pitch">Pitch &amp; scale</option>
+      <option value="blank">Blank page</option>
+    </select>
+  </label>
+  <button id="applyTpl">Apply to page</button>
+  <span style="flex:1"></span>
+  <button id="dl" class="primary">⬇ Export JSON</button>
+  <button id="copy">Copy JSON</button>
+  <label style="cursor:pointer">Import <input type="file" id="imp" accept=".json,application/json" style="display:none"></label>
+  <button id="reset" class="danger">Reset all</button>
+</div>
+
+<main>
+  <div id="deviceCol">
+    <div id="device"><div id="devgrid"></div></div>
+    <div class="hint" style="margin-top:8px">Layout in reading order (top-left = 1), like your LMK3 Sequencer. Corner text on each pad is its Programmer Mode address: grid pads send notes 11–88, top row CC 91–98, right column CC 89–19. Amber outline = that function is already on another pad of this page.</div>
+  </div>
+  <div id="paletteCol">
+    <div class="bar" style="padding:0 0 10px; border-bottom:none">
+      <input type="text" id="filter" placeholder="filter functions…" style="flex:1">
+      <span class="hint" id="armedLabel">nothing armed — click a chip</span>
+    </div>
+    <div id="palette"></div>
+  </div>
+</main>
+
+<div id="detail">Click a pad to see its assignment.</div>
+
+<div id="jsonbox">
+  <div class="sub" style="margin-bottom:6px">Live JSON — this is exactly what Export downloads:</div>
+  <pre id="json"></pre>
+  <div class="sub">Import accepts this format back (file picker above, or paste below):</div>
+  <textarea id="paste" rows="3" placeholder="paste a mapping JSON here…"></textarea>
+  <button id="pasteBtn" style="margin-top:6px">Import pasted JSON</button>
+  <span class="warn" id="impErr"></span>
+</div>
+</div>
+
+<script>
+'use strict';
+// ================= function catalogue =================
+// todo: true = the Blood Sequencer does not have this function yet (plan ahead)
+const TRACKS = [
+  { id: 'melody', name: 'Melody', short: 'M',  cat: 'steps-melody' },
+  { id: 'bass',   name: 'Bass',   short: 'B',  cat: 'steps-bass' },
+  { id: 'kick',   name: 'Kick',   short: 'K',  cat: 'steps-kick' },
+  { id: 'snare',  name: 'Snare',  short: 'S',  cat: 'steps-snare' },
+  { id: 'hats',   name: 'Hats',   short: 'H',  cat: 'steps-hats' },
+];
+const FNS = {};   // id -> {label, short, cat, group, todo}
+function def(id, label, short, cat, group, todo) { FNS[id] = { id, label, short, cat, group, todo: !!todo }; }
+
+def('transport.play', 'Play / Stop', 'Play', 'transport', 'Transport');
+def('tempo.up', 'Tempo +1', 'Tmp+', 'transport', 'Transport');
+def('tempo.down', 'Tempo −1', 'Tmp−', 'transport', 'Transport');
+def('tempo.up10', 'Tempo +10', 'Tmp+10', 'transport', 'Transport');
+def('tempo.down10', 'Tempo −10', 'Tmp−10', 'transport', 'Transport');
+def('swing.up', 'Swing +', 'Swg+', 'transport', 'Transport');
+def('swing.down', 'Swing −', 'Swg−', 'transport', 'Transport');
+def('pattern.generate', 'Generate pattern', 'Gen', 'transport', 'Transport');
+def('pattern.default', 'v6 default pattern', 'Def', 'transport', 'Transport');
+
+def('bar.editA', 'Edit bar A', 'BarA', 'bars', 'Bars & pages');
+def('bar.editB', 'Edit bar B (alt)', 'BarB', 'bars', 'Bars & pages');
+def('bar.editToggle', 'Toggle edit bar A/B', 'A/B', 'bars', 'Bars & pages');
+def('alt.cycle', 'Alt every: cycle off/2/3/4/6/8', 'Alt↻', 'bars', 'Bars & pages');
+def('follow.toggle', 'Follow playing bar', 'Fol', 'bars', 'Bars & pages');
+for (let p = 1; p <= 6; p++) def('page.goto.' + p, 'Go to page ' + p, 'Pg' + p, 'bars', 'Bars & pages');
+def('page.next', 'Next page', 'Pg+', 'bars', 'Bars & pages');
+def('page.prev', 'Previous page', 'Pg−', 'bars', 'Bars & pages');
+
+def('octave.up', 'Octave +', 'Oct+', 'scale', 'Key & scale');
+def('octave.down', 'Octave −', 'Oct−', 'scale', 'Key & scale');
+def('root.up', 'Root / key +', 'Root+', 'scale', 'Key & scale');
+def('root.down', 'Root / key −', 'Root−', 'scale', 'Key & scale');
+def('scale.next', 'Next scale preset', 'Scl+', 'scale', 'Key & scale');
+def('scale.prev', 'Previous scale preset', 'Scl−', 'scale', 'Key & scale');
+const DEGNAMES = ['1', '♭2', '2', '♭3', '3', '4', '♭5', '5', '♭6', '6', '♭7', '7'];
+for (let i = 0; i < 12; i++) def('scale.note.' + (i + 1), 'Scale note toggle: ' + DEGNAMES[i] + ' (pitch class ' + (i + 1) + ')', DEGNAMES[i], 'scale', 'Key & scale');
+
+for (const t of TRACKS) def('mute.' + t.id, 'Mute ' + t.name, 'Mute' + t.short, 'tracks', 'Tracks', true);
+def('steps.bank', 'Steps bank toggle (1–8 / 9–16)', 'Bank', 'tracks', 'Tracks', true);
+def('gate.selected.up', 'Gate length of selected step +', 'Gate+', 'tracks', 'Tracks', true);
+def('gate.selected.down', 'Gate length of selected step −', 'Gate−', 'tracks', 'Tracks', true);
+
+for (const t of TRACKS)
+  for (let s = 1; s <= 16; s++)
+    def('step.' + t.id + '.' + s, t.name + ' step ' + s, t.short + s, t.cat, 'Steps — ' + t.name);
+
+for (const t of TRACKS.slice(0, 2))
+  for (let s = 1; s <= 16; s++)
+    def('pitch.select.' + t.id + '.' + s, 'Pitch edit: select ' + t.name + ' step ' + s, 'P' + t.short + s, 'pitch', 'Pitch select — ' + t.name);
+for (let d = 0; d <= 14; d++) def('degree.set.' + d, 'Set degree ' + d + ' on selected step', 'deg' + d, 'pitch', 'Pitch — degree');
+def('degree.up', 'Degree + on selected step', 'deg+', 'pitch', 'Pitch — degree');
+def('degree.down', 'Degree − on selected step', 'deg−', 'pitch', 'Pitch — degree');
+
+// ================= controls (Programmer Mode) =================
+// Reading order: row 0 = top. Grid note = (7-row)*10 + 11 + col.
+const CONTROLS = [];  // {cid, kind, addr, name, rowLabel}
+const TOPLEGENDS = ['▲', '▼', '◀', '▶', 'Session', 'Drums', 'Keys', 'User'];
+CONTROLS.push({ cid: 'logo', kind: 'logo', addr: '—', name: 'Novation logo (LED only)' });
+for (let c = 0; c < 8; c++) CONTROLS.push({ cid: 'c' + (91 + c), kind: 'cc', addr: 'CC' + (91 + c), name: 'Top button ' + (c + 1) + ' (' + TOPLEGENDS[c] + ')' });
+// grid rows top->bottom, each followed by its right-column button
+for (let r = 0; r < 8; r++) {
+  for (let c = 0; c < 8; c++) {
+    const note = (7 - r) * 10 + 11 + c;
+    CONTROLS.push({ cid: 'n' + note, kind: 'note', addr: 'N' + note, name: 'Pad row ' + (r + 1) + ' col ' + (c + 1), row: r, col: c });
+  }
+  const cc = (7 - r) * 10 + 19;
+  CONTROLS.push({ cid: 'c' + cc, kind: 'cc', addr: 'CC' + cc, name: 'Right button ' + (r + 1) + ' (scene ' + (r + 1) + ')' });
+}
+const CTRL = {}; CONTROLS.forEach(k => CTRL[k.cid] = k);
+// render order: logo sits top-right; build the visual order explicitly
+const VISUAL = [];
+VISUAL.push(...CONTROLS.filter(k => k.kind === 'cc' && parseInt(k.cid.slice(1)) >= 91 && parseInt(k.cid.slice(1)) <= 98));
+VISUAL.push(CTRL['logo']);
+for (let r = 0; r < 8; r++) {
+  VISUAL.push(...CONTROLS.filter(k => k.row === r));
+  VISUAL.push(CTRL['c' + ((7 - r) * 10 + 19)]);
+}
+
+// ================= state =================
+const LSKEY = 'lmk3-mapper-v1';
+let state = { pages: [{ name: 'Steps', map: {} }], cur: 0 };
+let armed = null, selected = null;
+function save() { try { localStorage.setItem(LSKEY, JSON.stringify(state)); } catch (e) {} }
+function load() {
+  try { const s = JSON.parse(localStorage.getItem(LSKEY)); if (s && s.pages && s.pages.length) state = s; } catch (e) {}
+}
+const page = () => state.pages[state.cur];
+
+// ================= rendering =================
+const $ = id => document.getElementById(id);
+const devgrid = $('devgrid'), paletteEl = $('palette'), detailEl = $('detail');
+
+function fnUsage() {
+  const u = {};
+  for (const [cid, fid] of Object.entries(page().map)) (u[fid] = u[fid] || []).push(cid);
+  return u;
+}
+function renderDevice() {
+  const u = fnUsage();
+  devgrid.innerHTML = '';
+  for (const k of VISUAL) {
+    const b = document.createElement('button');
+    const fid = page().map[k.cid];
+    b.className = 'pad' + (k.kind === 'logo' ? ' logo' : k.kind === 'cc' ? (parseInt(k.cid.slice(1)) >= 91 && parseInt(k.cid.slice(1)) <= 98 ? ' topbtn' : ' sidebtn') : '');
+    if (k.kind === 'logo') { b.textContent = 'NOVATION'; b.disabled = true; devgrid.appendChild(b); continue; }
+    const isBtn = k.kind === 'cc';
+    if (fid && FNS[fid]) {
+      b.classList.add('cat-' + FNS[fid].cat);
+      if (u[fid].length > 1) b.classList.add('dup');
+      b.innerHTML = isBtn
+        ? '<span class="fl">' + FNS[fid].short + '</span><span class="addr2">' + k.addr + '</span>'
+        : '<span class="addr">' + k.addr + '</span><span class="fl">' + FNS[fid].short + '</span>';
+      b.title = k.name + ' — ' + FNS[fid].label;
+    } else {
+      b.classList.add('empty');
+      b.innerHTML = isBtn ? '<span class="addr2">' + k.addr + '</span>' : '<span class="addr">' + k.addr + '</span>';
+      b.title = k.name + ' — unassigned';
+    }
+    if (selected === k.cid) b.classList.add('sel');
+    b.addEventListener('click', () => onPad(k.cid));
+    b.addEventListener('contextmenu', e => { e.preventDefault(); clearPad(k.cid); });
+    devgrid.appendChild(b);
+  }
+}
+function renderPages() {
+  const bar = $('pagebar'); bar.innerHTML = '';
+  state.pages.forEach((p, i) => {
+    const b = document.createElement('button');
+    b.className = 'ptab' + (i === state.cur ? ' on' : '');
+    b.textContent = (i + 1) + '. ' + p.name + ' (' + Object.keys(p.map).length + ')';
+    b.addEventListener('click', () => { state.cur = i; selected = null; renderAll(); });
+    bar.appendChild(b);
+  });
+  const add = document.createElement('button'); add.textContent = '+ Page';
+  add.addEventListener('click', () => {
+    const name = prompt('Page name:', 'Page ' + (state.pages.length + 1));
+    if (name === null) return;
+    state.pages.push({ name: name || 'Page', map: {} }); state.cur = state.pages.length - 1;
+    save(); renderAll();
+  });
+  bar.appendChild(add);
+  const ren = document.createElement('button'); ren.textContent = 'Rename';
+  ren.addEventListener('click', () => {
+    const name = prompt('Page name:', page().name);
+    if (name) { page().name = name; save(); renderAll(); }
+  });
+  bar.appendChild(ren);
+  const del = document.createElement('button'); del.textContent = 'Delete page'; del.className = 'danger';
+  del.addEventListener('click', () => {
+    if (state.pages.length === 1) { alert('Keep at least one page.'); return; }
+    if (!confirm('Delete page "' + page().name + '" and its assignments?')) return;
+    state.pages.splice(state.cur, 1); state.cur = Math.max(0, state.cur - 1); selected = null;
+    save(); renderAll();
+  });
+  bar.appendChild(del);
+  const counts = document.createElement('span'); counts.className = 'hint';
+  const u = fnUsage(); const dups = Object.values(u).filter(v => v.length > 1).length;
+  counts.textContent = Object.keys(page().map).length + ' / 80 controls assigned on this page' + (dups ? ' · ' + dups + ' duplicated function' + (dups > 1 ? 's' : '') : '');
+  bar.appendChild(counts);
+}
+function renderPalette() {
+  const q = $('filter').value.trim().toLowerCase();
+  const u = fnUsage();
+  const groups = {};
+  for (const f of Object.values(FNS)) {
+    if (q && !(f.label.toLowerCase().includes(q) || f.id.includes(q))) continue;
+    (groups[f.group] = groups[f.group] || []).push(f);
+  }
+  paletteEl.innerHTML = '';
+  for (const [g, fns] of Object.entries(groups)) {
+    const div = document.createElement('div'); div.className = 'pgroup';
+    div.innerHTML = '<h3>' + g + '</h3>';
+    const chips = document.createElement('div'); chips.className = 'chips';
+    for (const f of fns) {
+      const c = document.createElement('button');
+      c.className = 'chip cat-' + f.cat + (armed === f.id ? ' armed' : '') + (u[f.id] ? ' used' : '');
+      c.innerHTML = f.short + (f.todo ? ' <span class="todo" title="not in the sequencer yet">•</span>' : '');
+      c.title = f.id + ' — ' + f.label + (f.todo ? ' (not in the sequencer yet)' : '') + (u[f.id] ? ' · on ' + u[f.id].length + ' pad(s)' : '');
+      c.addEventListener('click', () => { armed = armed === f.id ? null : f.id; renderPalette(); renderDetail(); });
+      chips.appendChild(c);
+    }
+    div.appendChild(chips); paletteEl.appendChild(div);
+  }
+  $('armedLabel').textContent = armed ? 'armed: ' + FNS[armed].label + ' — click pads to assign, Esc to disarm' : 'nothing armed — click a chip';
+  $('armedLabel').style.color = armed ? '#a5d6a7' : '';
+}
+function renderDetail() {
+  if (!selected || !CTRL[selected]) {
+    detailEl.innerHTML = armed ? 'Armed: <b>' + FNS[armed].label + '</b> (' + armed + '). Click pads to assign; right-click a pad clears it.'
+                                : 'Click a pad to see its assignment, or arm a function chip first.';
+    return;
+  }
+  const k = CTRL[selected], fid = page().map[selected];
+  let h = '<b>' + k.name + '</b> (' + k.addr + ') — ';
+  if (fid && FNS[fid]) {
+    h += 'assigned to <b>' + FNS[fid].label + '</b> <span class="sub">(' + fid + ')</span> ';
+    const u = fnUsage();
+    if (u[fid].length > 1) h += '<span class="warn">⚠ also on ' + u[fid].filter(c => c !== selected).map(c => CTRL[c].addr).join(', ') + '</span> ';
+    h += '<button id="clrBtn">Clear</button>';
+  } else h += 'unassigned. ' + (armed ? 'Click it again is not needed — it would already be assigned; arm a different chip or ' : '') + '';
+  if (armed && fid !== armed) h += ' <button id="asgBtn">Assign armed: ' + FNS[armed].short + '</button>';
+  detailEl.innerHTML = h;
+  const cb = $('clrBtn'); if (cb) cb.addEventListener('click', () => clearPad(selected));
+  const ab = $('asgBtn'); if (ab) ab.addEventListener('click', () => assign(selected, armed));
+}
+function renderJson() { $('json').textContent = JSON.stringify(buildExport(), null, 1); }
+function renderAll() { renderPages(); renderDevice(); renderPalette(); renderDetail(); renderJson(); }
+
+// ================= actions =================
+function assign(cid, fid) { page().map[cid] = fid; save(); renderAll(); }
+function clearPad(cid) { delete page().map[cid]; save(); renderAll(); }
+function onPad(cid) {
+  selected = cid;
+  if (armed) assign(cid, armed); else renderAll();
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { armed = null; renderPalette(); renderDetail(); } });
+$('filter').addEventListener('input', renderPalette);
+
+// ================= templates =================
+function gridCid(r, c) { return 'n' + ((7 - r) * 10 + 11 + c); }
+function transportTop(m) {
+  m['c91'] = 'transport.play'; m['c92'] = 'bar.editA'; m['c93'] = 'bar.editB'; m['c94'] = 'alt.cycle';
+  m['c95'] = 'pattern.generate'; m['c96'] = 'pattern.default'; m['c97'] = 'octave.down'; m['c98'] = 'octave.up';
+}
+const TEMPLATES = {
+  steps5(m) {
+    transportTop(m);
+    TRACKS.forEach((t, i) => { for (let c = 0; c < 8; c++) m[gridCid(i, c)] = 'step.' + t.id + '.' + (c + 1); });
+    m[gridCid(5, 0)] = 'steps.bank';
+    TRACKS.forEach((t, i) => m[gridCid(5, 2 + i)] = 'mute.' + t.id);
+    m[gridCid(6, 0)] = 'tempo.down'; m[gridCid(6, 1)] = 'tempo.up';
+    m[gridCid(7, 0)] = 'follow.toggle'; m[gridCid(7, 1)] = 'page.next';
+  },
+  steps4(m) {
+    transportTop(m);
+    [TRACKS[0], TRACKS[2], TRACKS[3], TRACKS[4]].forEach((t, i) => {
+      for (let c = 0; c < 8; c++) {
+        m[gridCid(i * 2, c)] = 'step.' + t.id + '.' + (c + 1);
+        m[gridCid(i * 2 + 1, c)] = 'step.' + t.id + '.' + (c + 9);
+      }
+    });
+  },
+  pitch(m) {
+    transportTop(m);
+    for (let c = 0; c < 8; c++) {
+      m[gridCid(0, c)] = 'pitch.select.melody.' + (c + 1);
+      m[gridCid(1, c)] = 'pitch.select.melody.' + (c + 9);
+      m[gridCid(4, c)] = 'pitch.select.bass.' + (c + 1);
+      m[gridCid(5, c)] = 'pitch.select.bass.' + (c + 9);
+    }
+    for (let d = 0; d < 15; d++) m[gridCid(2 + Math.floor(d / 8), d % 8)] = 'degree.set.' + d;
+    for (let i = 0; i < 12; i++) m[gridCid(6 + Math.floor(i / 8), i % 8)] = 'scale.note.' + (i + 1);
+    m[gridCid(3, 6)] = 'degree.down'; m[gridCid(3, 7)] = 'degree.up';
+    m['c19'] = 'root.down'; m['c29'] = 'root.up'; m['c39'] = 'scale.prev'; m['c49'] = 'scale.next';
+  },
+  blank(m) {},
+};
+$('applyTpl').addEventListener('click', () => {
+  const t = $('template').value;
+  if (!t) { alert('Choose a template first.'); return; }
+  if (Object.keys(page().map).length && !confirm('Replace all assignments on page "' + page().name + '" with the template?')) return;
+  const m = {}; TEMPLATES[t](m); page().map = m; selected = null;
+  save(); renderAll();
+});
+
+// ================= export / import =================
+function buildExport() {
+  return {
+    format: 'lmk3-mapping/1',
+    device: 'Novation Launchpad Mini MK3',
+    mode: 'programmer',
+    sequencer: 'blood-sequencer',
+    exportedAt: new Date().toISOString(),
+    pages: state.pages.map(p => ({
+      name: p.name,
+      assignments: Object.entries(p.map).sort().map(([cid, fid]) => {
+        const k = CTRL[cid], f = FNS[fid] || { label: fid };
+        const a = { control: k.kind, address: k.addr, function: fid, label: f.label };
+        if (k.kind === 'note') { a.note = parseInt(cid.slice(1)); a.row = k.row + 1; a.col = k.col + 1; }
+        if (k.kind === 'cc') a.cc = parseInt(cid.slice(1));
+        a.controlName = k.name;
+        return a;
+      }),
+    })),
+  };
+}
+$('dl').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(buildExport(), null, 1)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = 'lmk3-mapping.json'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+});
+$('copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(JSON.stringify(buildExport(), null, 1)); $('copy').textContent = 'Copied ✓'; }
+  catch (e) { $('copy').textContent = 'Copy failed — use Export'; }
+  setTimeout(() => $('copy').textContent = 'Copy JSON', 1500);
+});
+function importJson(text) {
+  const data = JSON.parse(text);
+  if (!data || !Array.isArray(data.pages)) throw new Error('no pages array');
+  const pages = data.pages.map(p => {
+    const map = {};
+    for (const a of (p.assignments || [])) {
+      if (!a.function || !FNS[a.function]) continue;
+      let cid = null;
+      if (a.control === 'note' && a.note) cid = 'n' + a.note;
+      else if (a.control === 'cc' && a.cc) cid = 'c' + a.cc;
+      if (cid && CTRL[cid]) map[cid] = a.function;
+    }
+    return { name: String(p.name || 'Page'), map };
+  });
+  if (!pages.length) throw new Error('no usable pages');
+  state = { pages, cur: 0 }; selected = null; armed = null;
+  save(); renderAll();
+}
+$('imp').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { importJson(await f.text()); $('impErr').textContent = ''; }
+  catch (err) { $('impErr').textContent = 'Import failed: ' + err.message; }
+  e.target.value = '';
+});
+$('pasteBtn').addEventListener('click', () => {
+  try { importJson($('paste').value); $('impErr').textContent = ''; $('paste').value = ''; }
+  catch (err) { $('impErr').textContent = 'Import failed: ' + err.message; }
+});
+$('reset').addEventListener('click', () => {
+  if (!confirm('Clear ALL pages and assignments?')) return;
+  state = { pages: [{ name: 'Steps', map: {} }], cur: 0 }; selected = null; armed = null;
+  save(); renderAll();
+});
+
+load();
+renderAll();
+</script>
+</body>
+</html>

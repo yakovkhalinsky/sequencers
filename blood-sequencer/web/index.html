@@ -101,7 +101,7 @@ const errEl = document.getElementById('err');
 // ---------- Blood/WebAssembly engine ----------
 let inst;
 try {
-  const res = await fetch('seq.wasm');
+  const res = await fetch('seq.wasm?v=2');
   if (!res.ok) throw new Error('could not load seq.wasm (HTTP ' + res.status + ') — serve this folder over http, file:// will not work');
   const { instance } = await WebAssembly.instantiate(await res.arrayBuffer(), {});
   inst = instance.exports;
@@ -125,6 +125,9 @@ const memViews = () => {
 };
 let { gates, notes, lengths } = memViews();
 inst.seq_default(gp, NG, np, NN, lp, NL);
+if (lengths[0] !== 16 || gates[112] !== 1) {
+  errEl.textContent = 'The sequencer engine did not initialise as expected — this is usually a stale cached seq.wasm. Hard-reload the page (Ctrl/Cmd+Shift+R).';
+}
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const MAJ = [0, 2, 4, 5, 7, 9, 11], MIN = [0, 2, 3, 5, 7, 8, 10];

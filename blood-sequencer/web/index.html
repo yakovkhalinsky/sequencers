@@ -293,7 +293,10 @@ function trackControls(ti) {
       r.type = 'range'; r.className = 'gslide'; r.min = 5; r.max = 100; r.step = 5;
       r.style.accentColor = TRACK_COLORS[ti];
       r.title = tr.label + ' step ' + (s + 1) + ' gate length (% of step)';
-      r.addEventListener('input', () => { glens[editBar * 80 + ti * 16 + s] = parseInt(r.value, 10); });
+      r.addEventListener('input', () => {
+        glens[editBar * 80 + ti * 16 + s] = parseInt(r.value, 10);
+        syncGateSelect(ti);
+      });
       cell.appendChild(r);
       stepsEl.appendChild(cell); gateSliders[ti].push(r);
     }
@@ -305,6 +308,15 @@ function paintGate(ti, s) {
   const b = gateBtns[ti][s];
   b.classList.toggle('on', v === 1);
   b.classList.toggle('open', ti === 4 && v === 2);
+}
+function syncGateSelect(ti) {
+  const sel = gateSelects[ti];
+  if (!sel) return;
+  const v0 = glens[ti * 16];
+  let uniform = true;
+  for (let b = 0; b < 2 && uniform; b++) for (let s = 0; s < 16; s++)
+    if (glens[b * 80 + ti * 16 + s] !== v0) { uniform = false; break; }
+  sel.value = uniform ? v0 : '';
 }
 function paintGateSliders() {
   for (let ti = 0; ti < 5; ti++) for (let s = 0; s < 16; s++)
@@ -330,14 +342,7 @@ function paintAll() {
     noteRows[mt][s].textContent = degreeName(v, mt === 1);
   }
   lenSelects.forEach((sel, ti) => { if (sel) sel.value = lengths[ti]; });
-  gateSelects.forEach((sel, ti) => {
-    if (!sel) return;
-    const v0 = glens[ti * 16];
-    let uniform = true;
-    for (let b = 0; b < 2 && uniform; b++) for (let s = 0; s < 16; s++)
-      if (glens[b * 80 + ti * 16 + s] !== v0) { uniform = false; break; }
-    sel.value = uniform ? v0 : '';
-  });
+  gateSelects.forEach((sel, ti) => { if (sel) syncGateSelect(ti); });
   paintGateSliders();
   paintDims();
   $('tabA').classList.toggle('on', editBar === 0);

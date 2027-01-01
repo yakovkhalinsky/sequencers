@@ -15,11 +15,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,5 +29,19 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment-retry.outputs.page_url }}
+    steps:
       - id: deployment
+        uses: actions/deploy-pages@v4
+      # Run 53078654630 (2027-01-01) failed here even though the upload step
+      # succeeded: deploy-pages found "0 artifacts" — a transient GitHub API
+      # visibility hiccup. The artifact exists in the run, so one automatic
+      # retry of just the deploy step absorbs it.
+      - id: deployment-retry
+        if: failure() && steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4

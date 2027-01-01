@@ -22,9 +22,10 @@
   .lencell label { font-size: 10px; color: #77875f; display: flex; justify-content: space-between; gap: 4px; }
   label { font-size: 12px; color: #9fb598; display: inline-flex; gap: 5px; align-items: center; }
   input[type="range"].wide { width: 120px; accent-color: #4ade80; }
-  #grid { padding: 14px; overflow-x: auto; }
+  #grid { padding: 14px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .steps { display: grid; grid-template-columns: 64px repeat(16, minmax(38px, 1fr)) 52px; gap: 4px; align-items: end; min-width: 820px; }
-  .rlab { font-size: 11px; color: #9fb598; text-align: right; padding-right: 6px; align-self: center; }
+  .rlab { font-size: 11px; color: #9fb598; text-align: right; padding-right: 6px; align-self: center;
+          position: sticky; left: 0; background: #07090c; z-index: 2; }
   .lencell { align-self: center; }
   .num { text-align: center; font-size: 11px; color: #77875f; padding: 2px 0; border-radius: 4px; }
   .num.beat { color: #d6e2d0; font-weight: 700; }
@@ -56,6 +57,27 @@
   #stats { padding: 6px 14px; background: #0d1117; border-top: 1px solid #223; font-size: 12.5px; white-space: pre-wrap; }
   #stats b { color: #ffd479; font-weight: 600; }
   #err { color: #ff8a80; padding: 0 14px; }
+  /* Narrow screens: the 16-step grid keeps a usable minimum size and scrolls
+     sideways inside #grid, with the track labels stuck to the left edge so
+     you never lose which row you are editing. Everything else wraps. */
+  @media (max-width: 760px) {
+    body { font-size: 13px; }
+    header, .bar { padding: 8px 10px; gap: 8px 12px; }
+    #grid { padding: 10px 8px; }
+    .steps { grid-template-columns: 42px repeat(16, minmax(30px, 1fr)) 46px; gap: 3px; min-width: 620px; }
+    .rlab { font-size: 9.5px; padding-right: 3px; }
+    .num { font-size: 10px; }
+    input[type="range"].pitch { height: 84px; width: 18px; }
+    input[type="range"].pitch.bass { height: 54px; }
+    .note { font-size: 9.5px; }
+    .gate { height: 26px; }
+    input[type="range"].gslide { height: 18px; }
+    select.len { font-size: 10.5px; }
+    .lencell label { font-size: 9px; }
+    .scbtn { min-width: 38px; padding: 3px 4px; font-size: 11px; }
+    #stats { font-size: 11.5px; padding: 6px 10px; }
+    input[type="range"].wide { width: 90px; }
+  }
 </style>
 </head>
 <body>

@@ -147,7 +147,16 @@
     <button id="tabA" class="bartab on">Bar A</button>
     <button id="tabB" class="bartab">Bar B (alt)</button>
   </span>
-  <label><input type="checkbox" id="alton" checked> Play alt bar (A B A B…)</label>
+  <label>Alt bar every
+    <select id="altevery">
+      <option value="0">off</option>
+      <option value="2" selected>2 bars</option>
+      <option value="3">3 bars</option>
+      <option value="4">4 bars</option>
+      <option value="6">6 bars</option>
+      <option value="8">8 bars</option>
+    </select>
+  </label>
   <label><input type="checkbox" id="follow" checked> Follow playing bar</label>
   <label><input type="checkbox" id="midion"> MIDI out</label>
   <select id="midiout"><option value="">(no MIDI device)</option></select>
@@ -588,7 +597,10 @@ function scheduleStep(step, bar, t) {
 }
 function scheduler() {
   while (nextTime < actx.currentTime + 0.12) {
-    const bar = $('alton').checked ? (barCount % 2) : 0;
+    // DROID alternatebars semantics: with N selected, bars 1..N-1 play bar A
+    // and every Nth bar plays the alt bar B. N=2 is the classic A B A B.
+    const n = parseInt($('altevery').value, 10);
+    const bar = (n > 0 && (barCount % n) === n - 1) ? 1 : 0;
     scheduleStep(curStep, bar, nextTime);
     nextTime += stepDur();
     curStep++;
@@ -634,7 +646,7 @@ $('play').addEventListener('click', async () => {
 
 statsEl.innerHTML =
   `engine <b>Blood → WebAssembly, 12 KB</b> · two bars × five tracks in wasm memory; the panel edits it live\n` +
-  `Bar A is the v6 bar (D natural minor, octave 3, 122 BPM). Bar B is its alternative: same head, varied tail, extra snare pickup. ` +
+  `Bar A is the v6 bar (D natural minor, octave 3, 122 BPM). Bar B is its alternative: same head, varied tail, extra snare pickup. Alt scheduling follows DROID's alternatebars: every Nth bar plays B (2 = A B A B, 4 = A A A B). ` +
   `Bass sits an octave under the melody (MIDI ch 2). Scales are a 12-bit mask in the engine: presets, or click scale notes off and every degree re-voices onto the notes that remain (sliders span two octaves of the enabled notes). Each track has its own loop length; gate length is per step (small sliders, gate% dropdown sets a whole track at once); swing leans the off-16ths back.`;
 </script>
 </body>

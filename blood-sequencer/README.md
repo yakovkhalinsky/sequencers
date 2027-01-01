@@ -28,7 +28,10 @@ Blood core:
   kick 1/5/9/13, snare 5/13, hats 3/7/11/15 + open hat on 16, D3–D5 contour
 - **Generate** — a seeded pattern generator in Blood (deterministic per
   seed): kick on quarters + extras, snare anchored on 5/13, offbeat hats,
-  random-walk melody
+  random-walk melody. The checkboxes next to Generate choose which tracks
+  it rewrites (`seq_generate` takes a track mask); unselected tracks keep
+  their gates, notes, lengths and gate lengths, and the RNG stream is
+  mask-independent, so a track generates identically alone or with all
 - Sound: WebAudio synth voices (kick / snare / hats / filtered lead /
   sub bass) driven by a lookahead scheduler
 - Web MIDI out: melody ch 1, bass ch 2 (the Flow Field split), kit

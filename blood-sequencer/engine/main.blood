@@ -127,17 +127,49 @@ pub fn fill_default(mut gates: [i32], mut notes: [i32], mut lengths: [i32], mut 
     gates[gidx(1, 1, 14)] = 0; gates[gidx(1, 1, 15)] = 1; notes[nidx(1, 1, 15)] = 0  // bass lands on the 1
 }
 
-pub fn fill_generate(mut gates: [i32], mut notes: [i32], mut lengths: [i32], mut glens: [i32], seed: u32) {
-    let state = if seed == 0 { 987654321 } else { seed }
-    let i: u64 = 0
-    while i < 160 { gates[i] = 0; i += 1 }
-    let j: u64 = 0
-    while j < 64 { notes[j] = 0; j += 1 }
-    let t: u64 = 0
-    while t < 5 { lengths[t] = 16; t += 1 }
-    fill_glens(mut glens)
+// Track mask for generate: bit t set means track t is regenerated
+// (0 melody, 1 bass, 2 kick, 3 snare, 4 hats). Unselected tracks keep
+// their gates, notes, length and gate lengths exactly as they were.
+// The RNG stream is consumed identically whatever the mask, so a track
+// generates the same pattern for a given seed whether it is generated
+// alone or with everything else.
+pub fn track_selected(mask: i32, track: i32) -> bool {
+    (mask >> track) & 1 == 1
+}
 
-    // bar A drums
+pub fn fill_generate(mut gates: [i32], mut notes: [i32], mut lengths: [i32], mut glens: [i32], seed: u32, mask: i32) {
+    let state = if seed == 0 { 987654321 } else { seed }
+    let b: i32 = 0
+    while b < 2 {
+        let t: i32 = 0
+        while t < 5 {
+            if track_selected(mask, t) {
+                lengths[t.to_u64()] = 16
+                let s: i32 = 0
+                while s < 16 {
+                    gates[gidx(b, t, s)] = 0
+                    glens[gidx(b, t, s)] = track_gate_default(t)
+                    s += 1
+                }
+            }
+            t += 1
+        }
+        b += 1
+    }
+    let mt: i32 = 0
+    while mt < 2 {
+        if track_selected(mask, mt) {
+            let bb: i32 = 0
+            while bb < 2 {
+                let s2: i32 = 0
+                while s2 < 16 { notes[nidx(bb, mt, s2)] = 0; s2 += 1 }
+                bb += 1
+            }
+        }
+        mt += 1
+    }
+
+    // bar A drums (writes guarded per track; RNG draws are not)
     let s: u64 = 0
     while s < 16 {
         let si = s.to_i32()
@@ -147,10 +179,10 @@ pub fn fill_generate(mut gates: [i32], mut notes: [i32], mut lengths: [i32], mut
         let r2 = ((state >> 16) % 100).to_i32()
         state = lcg_next(state)
         let r3 = ((state >> 16) % 100).to_i32()
-        if si % 4 == 0 || r1 < 18 { gates[gidx(0, 2, si)] = 1 }
-        if si == 4 || si == 12 { gates[gidx(0, 3, si)] = 1 }
-        if si % 4 == 2 || r2 < 30 { gates[gidx(0, 4, si)] = 1 }
-        if si == 14 && r3 < 60 { gates[gidx(0, 4, si)] = 2 }
+        if track_selected(mask, 2) && (si % 4 == 0 || r1 < 18) { gates[gidx(0, 2, si)] = 1 }
+        if track_selected(mask, 3) && (si == 4 || si == 12) { gates[gidx(0, 3, si)] = 1 }
+        if track_selected(mask, 4) && (si % 4 == 2 || r2 < 30) { gates[gidx(0, 4, si)] = 1 }
+        if track_selected(mask, 4) && si == 14 && r3 < 60 { gates[gidx(0, 4, si)] = 2 }
         s += 1
     }
     // bar A melody: random walk with rests
@@ -161,11 +193,11 @@ pub fn fill_generate(mut gates: [i32], mut notes: [i32], mut lengths: [i32], mut
         let rest_roll = ((state >> 16) % 100).to_i32()
         state = lcg_next(state)
         let move_roll = ((state >> 16) % 5).to_i32() - 2
-        if rest_roll < 78 { gates[gidx(0, 0, m.to_i32())] = 1 }
+        if track_selected(mask, 0) && rest_roll < 78 { gates[gidx(0, 0, m.to_i32())] = 1 }
         deg += move_roll
         if deg < 0 { deg = 0 }
         if deg > 14 { deg = 14 }
-        notes[nidx(0, 0, m.to_i32())] = deg
+        if track_selected(mask, 0) { notes[nidx(0, 0, m.to_i32())] = deg }
         m += 1
     }
     // bar A bass: low random walk, sparser, biased to roots
@@ -176,28 +208,36 @@ pub fn fill_generate(mut gates: [i32], mut notes: [i32], mut lengths: [i32], mut
         let on_roll = ((state >> 16) % 100).to_i32()
         state = lcg_next(state)
         let bmove = ((state >> 16) % 3).to_i32() - 1
-        if on_roll < 52 { gates[gidx(0, 1, q.to_i32())] = 1 }
+        if track_selected(mask, 1) && on_roll < 52 { gates[gidx(0, 1, q.to_i32())] = 1 }
         bdeg += bmove
         if bdeg < 0 { bdeg = 0 }
         if bdeg > 7 { bdeg = 7 }
-        notes[nidx(0, 1, q.to_i32())] = bdeg
+        if track_selected(mask, 1) { notes[nidx(0, 1, q.to_i32())] = bdeg }
         q += 1
     }
-    gates[gidx(0, 1, 0)] = 1; notes[nidx(0, 1, 0)] = 0   // always land on the root
-    // bar B: copy A, mutate the melody tail and a few gates
+    if track_selected(mask, 1) { gates[gidx(0, 1, 0)] = 1; notes[nidx(0, 1, 0)] = 0 }   // always land on the root
+    // bar B: copy A for the selected tracks, mutate the melody tail
     let c: u64 = 0
-    while c < 80 { gates[80 + c] = gates[c]; c += 1 }
+    while c < 80 {
+        if track_selected(mask, (c / 16).to_i32()) { gates[80 + c] = gates[c] }
+        c += 1
+    }
     let d: u64 = 0
-    while d < 32 { notes[32 + d] = notes[d]; d += 1 }
-    let tail: u64 = 8
-    while tail < 16 {
-        state = lcg_next(state)
-        let mv = ((state >> 16) % 5).to_i32() - 2
-        let nd = notes[nidx(1, 0, tail.to_i32())] + mv
-        notes[nidx(1, 0, tail.to_i32())] = if nd < 0 { 0 } else if nd > 14 { 14 } else { nd }
-        state = lcg_next(state)
-        if ((state >> 16) % 100).to_i32() < 25 { gates[gidx(1, 0, tail.to_i32())] = if gates[gidx(1, 0, tail.to_i32())] == 1 { 0 } else { 1 } }
-        tail += 1
+    while d < 32 {
+        if track_selected(mask, (d / 16).to_i32()) { notes[32 + d] = notes[d] }
+        d += 1
+    }
+    if track_selected(mask, 0) {
+        let tail: u64 = 8
+        while tail < 16 {
+            state = lcg_next(state)
+            let mv = ((state >> 16) % 5).to_i32() - 2
+            let nd = notes[nidx(1, 0, tail.to_i32())] + mv
+            notes[nidx(1, 0, tail.to_i32())] = if nd < 0 { 0 } else if nd > 14 { 14 } else { nd }
+            state = lcg_next(state)
+            if ((state >> 16) % 100).to_i32() < 25 { gates[gidx(1, 0, tail.to_i32())] = if gates[gidx(1, 0, tail.to_i32())] == 1 { 0 } else { 1 } }
+            tail += 1
+        }
     }
 }
 
@@ -246,8 +286,8 @@ pub fn seq_default(mut gates: [i32], mut notes: [i32], mut lengths: [i32], mut g
 }
 
 @export("seq_generate")
-pub fn seq_generate(mut gates: [i32], mut notes: [i32], mut lengths: [i32], mut glens: [i32], seed: u32) {
-    fill_generate(mut gates, mut notes, mut lengths, mut glens, seed)
+pub fn seq_generate(mut gates: [i32], mut notes: [i32], mut lengths: [i32], mut glens: [i32], seed: u32, mask: i32) {
+    fill_generate(mut gates, mut notes, mut lengths, mut glens, seed, mask)
 }
 
 @export("seq_step")
@@ -375,8 +415,8 @@ test "generate is deterministic, bass in range, bars differ" {
     let n2 = make_notes()
     let l2 = make_lengths()
     let gl2 = make_gates()
-    fill_generate(mut g1.items.slice_mut(0, 160), mut n1.items.slice_mut(0, 64), mut l1.items.slice_mut(0, 5), mut gl1.items.slice_mut(0, 160), 42)
-    fill_generate(mut g2.items.slice_mut(0, 160), mut n2.items.slice_mut(0, 64), mut l2.items.slice_mut(0, 5), mut gl2.items.slice_mut(0, 160), 42)
+    fill_generate(mut g1.items.slice_mut(0, 160), mut n1.items.slice_mut(0, 64), mut l1.items.slice_mut(0, 5), mut gl1.items.slice_mut(0, 160), 42, 31)
+    fill_generate(mut g2.items.slice_mut(0, 160), mut n2.items.slice_mut(0, 64), mut l2.items.slice_mut(0, 5), mut gl2.items.slice_mut(0, 160), 42, 31)
     assert g1[gidx(0, 2, 0)] == 1 && g1[gidx(0, 3, 4)] == 1 && g1[gidx(0, 1, 0)] == 1
     let k: u64 = 0
     while k < 160 { assert g1[k] == g2[k]; k += 1 }
@@ -388,4 +428,43 @@ test "generate is deterministic, bass in range, bars differ" {
     // bar B head copies bar A
     assert n1[nidx(1, 0, 0)] == n1[nidx(0, 0, 0)]
     assert g1[gidx(1, 2, 0)] == 1
+}
+
+test "generate only touches the tracks in the mask" {
+    let g = make_gates()
+    let n = make_notes()
+    let l = make_lengths()
+    let gl = make_gates()
+    fill_default(mut g.items.slice_mut(0, 160), mut n.items.slice_mut(0, 64), mut l.items.slice_mut(0, 5), mut gl.items.slice_mut(0, 160))
+    // a non-default length on an unselected track must survive a bass-only generate
+    let lm = l.items.slice_mut(0, 5)
+    lm[2] = 4
+    // mask = 2 -> bass only
+    fill_generate(mut g.items.slice_mut(0, 160), mut n.items.slice_mut(0, 64), mut l.items.slice_mut(0, 5), mut gl.items.slice_mut(0, 160), 42, 2)
+    let gs = g.items.slice(0, 160)
+    let ns = n.items.slice(0, 64)
+    // melody untouched: still the v6 contour, gates all on
+    assert gs[gidx(0, 0, 3)] == 1 && ns[nidx(0, 0, 2)] == 9 && ns[nidx(1, 0, 15)] == 12
+    // kick untouched: quarters, and its length 4 survived; bass length reset to 16
+    assert gs[gidx(0, 2, 0)] == 1 && gs[gidx(0, 2, 1)] == 0 && l[2] == 4 && l[1] == 16
+    // bass regenerated: lands on the root at step 0, degrees in 0..7
+    assert gs[gidx(0, 1, 0)] == 1 && ns[nidx(0, 1, 0)] == 0
+    let m: u64 = 0
+    while m < 16 {
+        assert ns[nidx(0, 1, m.to_i32())] >= 0 && ns[nidx(0, 1, m.to_i32())] <= 7
+        m += 1
+    }
+    // and a bass-only generate matches the bass of a full generate (same seed):
+    // the RNG stream does not depend on the mask
+    let g2 = make_gates()
+    let n2 = make_notes()
+    let l2 = make_lengths()
+    let gl2 = make_gates()
+    fill_generate(mut g2.items.slice_mut(0, 160), mut n2.items.slice_mut(0, 64), mut l2.items.slice_mut(0, 5), mut gl2.items.slice_mut(0, 160), 42, 31)
+    let k: u64 = 0
+    while k < 16 {
+        assert gs[gidx(0, 1, k.to_i32())] == g2[gidx(0, 1, k.to_i32())]
+        assert ns[nidx(0, 1, k.to_i32())] == n2[nidx(0, 1, k.to_i32())]
+        k += 1
+    }
 }

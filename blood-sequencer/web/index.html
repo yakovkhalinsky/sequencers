@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Blood Sequencer v5 — the DROID v6 pattern, in Blood</title>
+<title>Blood Sequencer v6 — the DROID v6 pattern, in Blood</title>
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; background: #07090c; color: #d6e2d0; font: 14px/1.45 ui-monospace, Menlo, Consolas, monospace; }
@@ -100,8 +100,8 @@
 <body>
 <div class="wrap">
 <header>
-  <h1>BLOOD SEQUENCER v5</h1>
-  <span class="sub">The DROID v6 pattern model with the engine written in Blood → WebAssembly (12 KB): two bars (A + alternative), melody + bass, per-track lengths, per-step gate lengths (the small slider under every step), swing, and editable scales. The page is only the panel — pattern state lives in wasm memory and Blood decides every step.
+  <h1>BLOOD SEQUENCER v6</h1>
+  <span class="sub">The DROID v6 pattern model with the engine written in Blood → WebAssembly (15 KB): two bars (A + alternative), melody + bass, per-track lengths, per-step gate lengths (the small slider under every step), swing, and editable scales. The page is only the panel — pattern state lives in wasm memory and Blood decides every step.
   · <a href="/blood/zombies/" style="color:#8a9a85">zombies</a> · <a href="lmk3-mapper.html" style="color:#8a9a85">lmk3 mapper</a> · <a href="/" style="color:#8a9a85">yakov.khalinsky.com</a></span>
 </header>
 
@@ -140,6 +140,13 @@
     </select>
   </label>
   <button id="generate">🎲 Generate</button>
+  <span class="sub">tracks:
+    <label><input type="checkbox" class="genchk" data-track="0" checked> Mel</label>
+    <label><input type="checkbox" class="genchk" data-track="1" checked> Bass</label>
+    <label><input type="checkbox" class="genchk" data-track="2" checked> Kick</label>
+    <label><input type="checkbox" class="genchk" data-track="3" checked> Snr</label>
+    <label><input type="checkbox" class="genchk" data-track="4" checked> Hat</label>
+  </span>
   <button id="default">v6 default</button>
 </div>
 <div class="bar">
@@ -181,7 +188,7 @@ const errEl = document.getElementById('err');
 // ---------- Blood/WebAssembly engine ----------
 let inst;
 try {
-  const res = await fetch('seq.wasm?v=4');
+  const res = await fetch('seq.wasm?v=5');
   if (!res.ok) throw new Error('could not load seq.wasm (HTTP ' + res.status + ') — serve this folder over http, file:// will not work');
   const { instance } = await WebAssembly.instantiate(await res.arrayBuffer(), {});
   inst = instance.exports;
@@ -444,7 +451,16 @@ $('default').addEventListener('click', () => {
   inst.seq_default(gp, NG, np, NN, lp, NL, xp, NG);
   paintAll();
 });
-$('generate').addEventListener('click', () => { inst.seq_generate(gp, NG, np, NN, lp, NL, xp, NG, (Date.now() & 0xffffff) >>> 0); paintAll(); });
+function genMask() {
+  let m = 0;
+  document.querySelectorAll('.genchk').forEach(c => { if (c.checked) m |= 1 << parseInt(c.dataset.track, 10); });
+  return m;
+}
+document.querySelectorAll('.genchk').forEach(c => c.addEventListener('change', () => {
+  // keep at least one track selected, like the scale editor's last note
+  if (!c.checked && genMask() === 0) c.checked = true;
+}));
+$('generate').addEventListener('click', () => { inst.seq_generate(gp, NG, np, NN, lp, NL, xp, NG, (Date.now() & 0xffffff) >>> 0, genMask()); paintAll(); });
 paintScale();
 paintAll();
 
@@ -645,9 +661,9 @@ $('play').addEventListener('click', async () => {
 });
 
 statsEl.innerHTML =
-  `engine <b>Blood → WebAssembly, 12 KB</b> · two bars × five tracks in wasm memory; the panel edits it live\n` +
+  `engine <b>Blood → WebAssembly, 15 KB</b> · two bars × five tracks in wasm memory; the panel edits it live\n` +
   `Bar A is the v6 bar (D natural minor, octave 3, 122 BPM). Bar B is its alternative: same head, varied tail, extra snare pickup. Alt scheduling follows DROID's alternatebars: every Nth bar plays B (2 = A B A B, 4 = A A A B). ` +
-  `Bass sits an octave under the melody (MIDI ch 2). Scales are a 12-bit mask in the engine: presets, or click scale notes off and every degree re-voices onto the notes that remain (sliders span two octaves of the enabled notes). Each track has its own loop length; gate length is per step (small sliders, gate% dropdown sets a whole track at once); swing leans the off-16ths back.`;
+  `Bass sits an octave under the melody (MIDI ch 2). Scales are a 12-bit mask in the engine: presets, or click scale notes off and every degree re-voices onto the notes that remain (sliders span two octaves of the enabled notes). Each track has its own loop length; gate length is per step (small sliders, gate% dropdown sets a whole track at once); swing leans the off-16ths back. Generate only rewrites the tracks ticked next to it — the rest of the pattern, lengths included, is left exactly as it was.`;
 </script>
 </body>
 </html>
